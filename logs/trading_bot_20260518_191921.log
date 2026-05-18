@@ -1,0 +1,28 @@
+2026-05-18 19:19:22 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
+2026-05-18 19:19:22 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
+2026-05-18 19:19:22 - __main__ - INFO - Trading Bot initialized
+2026-05-18 19:19:22 - __main__ - INFO - Starting Trading Bot...
+2026-05-18 19:19:23 - tradingview_monitor - INFO - Using ChromeDriver binary: /home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/chromedriver
+2026-05-18 19:20:24 - tradingview_monitor - ERROR - Failed to start TradingView monitor: Message: session not created: DevToolsActivePort file doesn't exist
+Stacktrace:
+#0 0x56641c8d822a <unknown>
+#1 0x56641c2d6ab9 <unknown>
+#2 0x56641c319a53 <unknown>
+#3 0x56641c31579d <unknown>
+#4 0x56641c30fc99 <unknown>
+#5 0x56641c35f4d6 <unknown>
+#6 0x56641c35ebbc <unknown>
+#7 0x56641c31e662 <unknown>
+#8 0x56641c31f451 <unknown>
+#9 0x56641c89bd8b <unknown>
+#10 0x56641c89ec65 <unknown>
+#11 0x56641c888458 <unknown>
+#12 0x56641c89f7f0 <unknown>
+#13 0x56641c86f1c0 <unknown>
+#14 0x56641c8c5168 <unknown>
+#15 0x56641c8c5305 <unknown>
+#16 0x56641c8d6c5e <unknown>
+#17 0x7f49c929caa4 <unknown>
+#18 0x7f49c9329c6c <unknown>
+
+2026-05-18 19:20:24 - __main__ - ERROR - Failed to start TradingView monitor

@@ -1,0 +1,4 @@
+2026-05-17 22:28:28 - order_manager - WARNING - Product BTCUSD.P not found
+2026-05-17 22:28:28 - __main__ - INFO - Trading Bot initialized
+2026-05-17 22:28:28 - __main__ - INFO - Starting Trading Bot...
+2026-05-17 22:28:28 - __main__ - ERROR - Failed to start TradingView monitor
