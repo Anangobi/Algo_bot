@@ -1,0 +1,7 @@
+2026-05-18 16:38:08 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
+2026-05-18 16:38:08 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
+2026-05-18 16:38:08 - __main__ - INFO - Trading Bot initialized
+2026-05-18 16:38:08 - __main__ - INFO - Starting Trading Bot...
+2026-05-18 16:38:08 - tradingview_monitor - WARNING - Chrome remote debugging address 127.0.0.1:9222 is not reachable. Falling back to launching Chrome with the existing profile directory.
+2026-05-18 16:38:08 - tradingview_monitor - ERROR - Failed to start TradingView monitor: Chrome profile at /home/gobi/.config/google-chrome appears to be in use by another Chrome instance. Close Chrome before running the bot, or set USE_EXISTING_BROWSER=True and start Chrome with --remote-debugging-port=9222.
+2026-05-18 16:38:08 - __main__ - ERROR - Failed to start TradingView monitor

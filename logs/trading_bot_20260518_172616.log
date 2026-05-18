@@ -1,0 +1,28 @@
+2026-05-18 17:26:16 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
+2026-05-18 17:26:16 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
+2026-05-18 17:26:16 - __main__ - INFO - Trading Bot initialized
+2026-05-18 17:26:16 - __main__ - INFO - Starting Trading Bot...
+2026-05-18 17:26:16 - tradingview_monitor - WARNING - Existing Chrome profile is in use. Copying profile from /home/gobi/.config/google-chrome to temporary directory /tmp/chrome-profile-copy-sb8_v4r2
+2026-05-18 17:26:17 - tradingview_monitor - INFO - Using ChromeDriver binary: /home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/chromedriver
+2026-05-18 17:26:17 - tradingview_monitor - ERROR - Failed to start TradingView monitor: Message: session not created: Chrome instance exited. Examine ChromeDriver verbose log to determine the cause.
+Stacktrace:
+#0 0x57d5812ad22a <unknown>
+#1 0x57d580cabab9 <unknown>
+#2 0x57d580ce9f68 <unknown>
+#3 0x57d580ce4c99 <unknown>
+#4 0x57d580d344d6 <unknown>
+#5 0x57d580d33bbc <unknown>
+#6 0x57d580cf3662 <unknown>
+#7 0x57d580cf4451 <unknown>
+#8 0x57d581270d8b <unknown>
+#9 0x57d581273c65 <unknown>
+#10 0x57d58125d458 <unknown>
+#11 0x57d5812747f0 <unknown>
+#12 0x57d5812441c0 <unknown>
+#13 0x57d58129a168 <unknown>
+#14 0x57d58129a305 <unknown>
+#15 0x57d5812abc5e <unknown>
+#16 0x7facda49caa4 <unknown>
+#17 0x7facda529c6c <unknown>
+
+2026-05-18 17:26:17 - __main__ - ERROR - Failed to start TradingView monitor

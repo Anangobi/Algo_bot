@@ -1,0 +1,7 @@
+2026-05-18 16:23:42 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
+2026-05-18 16:23:42 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
+2026-05-18 16:23:42 - __main__ - INFO - Trading Bot initialized
+2026-05-18 16:23:42 - __main__ - INFO - Starting Trading Bot...
+2026-05-18 16:23:42 - tradingview_monitor - INFO - Using ChromeDriver binary: /home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/chromedriver
+2026-05-18 16:23:42 - tradingview_monitor - ERROR - Failed to start TradingView monitor: Chrome remote debugging address 127.0.0.1:9222 is not reachable. Start Chrome with --remote-debugging-port=9222 and ensure the address matches.
+2026-05-18 16:23:42 - __main__ - ERROR - Failed to start TradingView monitor
