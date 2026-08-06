@@ -1,10 +1,16 @@
-selenium==4.15.2
-webdriver-manager==4.0.1
-requests==2.31.0
-python-dotenv==1.0.0
-pandas==2.1.4
-numpy==1.26.4
-Pillow==10.1.0
-opencv-python==4.8.1.78
-pyautogui==0.9.53
-PyYAML==6.0.1
+# Minimum versions, not exact pins: the old exact pins (numpy==1.26.4,
+# pandas==2.1.4, Pillow==10.1.0, opencv-python==4.8.1.78) have no wheels for
+# Python 3.13+ and fail to install on current interpreters.
+selenium>=4.15.2
+webdriver-manager>=4.0.1
+requests>=2.31.0
+python-dotenv>=1.0.0
+pandas>=2.3.3,<3
+numpy>=2.1
+Pillow>=11.0.0
+opencv-python>=4.10.0
+PyYAML>=6.0.1
+pytest>=7.0.0
+requests-mock>=1.9.3
+fastapi>=0.85.0
+uvicorn[standard]>=0.20.0

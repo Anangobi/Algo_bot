@@ -3,8 +3,10 @@ import hmac
 import hashlib
 import json
 import time
+from urllib.parse import urlencode
 from datetime import datetime
 from logger import setup_logger
+import config
 
 logger = setup_logger(__name__)
 
@@ -13,36 +15,62 @@ class DeltaExchangeAPI:
     Delta Exchange API wrapper for placing and managing orders
     """
     
-    def __init__(self, api_key, api_secret, base_url="https://api.delta.exchange"):
+    def __init__(self, api_key, api_secret, base_url=None, signing_mode=None):
         """
         Initialize Delta Exchange API client
-        
+
         Args:
             api_key: Your Delta Exchange API key
             api_secret: Your Delta Exchange API secret
-            base_url: Base URL for Delta Exchange API
+            base_url: Base URL for Delta Exchange API. Defaults to
+                      config.DELTA_API_BASE_URL (which reads DELTA_API_BASE_URL
+                      from .env). API keys are host-specific - pointing at the
+                      wrong host yields {"error":{"code":"invalid_api_key"}}.
         """
         self.api_key = api_key
         self.api_secret = api_secret
-        self.base_url = base_url
+        self.base_url = (base_url or getattr(
+            config, 'DELTA_API_BASE_URL', 'https://cdn-ind.testnet.deltaex.org'
+        )).rstrip('/')
+        logger.info(f"Delta API host: {self.base_url}")
         self.session = requests.Session()
         self.session.headers.update({
             'Content-Type': 'application/json',
             'Accept': 'application/json'
         })
+        # Determine signing mode
+        self.signing_mode = signing_mode or getattr(config, 'SIGNING_MODE', 'body_timestamp')
     
-    def _generate_signature(self, request_body, timestamp):
+    def _generate_signature(self, method, endpoint, request_body, timestamp, query_string=""):
         """
         Generate HMAC SHA256 signature for request
-        
+
         Args:
-            request_body: Request body as string
-            timestamp: Unix timestamp
-            
+            method: HTTP method (GET, POST, ...)
+            endpoint: API path, e.g. "/v2/orders"
+            request_body: Request body as string ("" for GET)
+            timestamp: Unix timestamp in SECONDS (Delta rejects milliseconds
+                       with "expired_signature")
+            query_string: Query string including the leading "?", or ""
+
         Returns:
             Signature string
         """
-        message = f"{request_body}{timestamp}"
+        body = request_body or ""
+        mode = self.signing_mode
+
+        if mode == "delta_v2":
+            # Delta Exchange v2: method + timestamp + path + query + body
+            message = f"{method.upper()}{timestamp}{endpoint}{query_string}{body}"
+        elif mode == "body_timestamp":
+            message = f"{body}{timestamp}"
+        elif mode == "path_body_timestamp":
+            message = f"{endpoint}{body}{timestamp}"
+        elif mode == "method_path_body_timestamp":
+            message = f"{method.upper()}{endpoint}{body}{timestamp}"
+        else:
+            message = f"{method.upper()}{timestamp}{endpoint}{query_string}{body}"
+
         signature = hmac.new(
             self.api_secret.encode(),
             message.encode(),
@@ -64,32 +92,49 @@ class DeltaExchangeAPI:
             Response JSON or None
         """
         url = f"{self.base_url}{endpoint}"
-        timestamp = str(int(time.time() * 1000))
-        
+        # Delta expects SECONDS. Milliseconds are rejected as "expired_signature".
+        timestamp = str(int(time.time()))
+
         headers = {}
-        
+        query_string = ""
+        request_body = ""
+
+        if method == "GET" and data:
+            query_string = "?" + urlencode(data)
+        elif method == "POST" and data:
+            # Sign exactly the bytes we send, so serialization can't drift.
+            request_body = json.dumps(data, separators=(',', ':'))
+
         if auth:
-            request_body = json.dumps(data) if data else ""
-            signature = self._generate_signature(request_body, timestamp)
-            
+            signature = self._generate_signature(
+                method, endpoint, request_body, timestamp, query_string
+            )
+
             headers = {
-                'X-API-KEY': self.api_key,
-                'X-SIGNATURE': signature,
-                'X-TIMESTAMP': timestamp
+                'api-key': self.api_key,
+                'signature': signature,
+                'timestamp': timestamp,
+                # Delta rejects requests without a User-Agent.
+                'User-Agent': 'algo-bot-python',
+                'Content-Type': 'application/json',
             }
-        
+
         try:
             if method == "GET":
-                response = self.session.get(url, headers=headers, params=data)
+                response = self.session.get(url + query_string, headers=headers)
             elif method == "POST":
-                response = self.session.post(url, headers=headers, json=data)
+                response = self.session.post(url, headers=headers, data=request_body)
             else:
                 logger.error(f"Unsupported method: {method}")
                 return None
             
-            if response.status_code == 200:
-                logger.debug(f"{method} {endpoint} - Success")
-                return response.json()
+            # Accept 2xx as success
+            if 200 <= response.status_code < 300:
+                logger.debug(f"{method} {endpoint} - Success {response.status_code}")
+                try:
+                    return response.json()
+                except Exception:
+                    return response.text
             else:
                 logger.error(f"{method} {endpoint} - Error {response.status_code}: {response.text}")
                 return None
@@ -201,20 +246,44 @@ class DeltaExchangeAPI:
         Returns:
             Order response
         """
-        data = {
-            "product_id": product_id,
-            "side": side.upper(),
-            "size": size,
-            "order_type": order_type.upper()
+        # Delta's wire format is lowercase and uses its own enum names. Sending
+        # "BUY"/"MARKET" gets rejected with:
+        #   bad_schema: Allowed values are buy,sell / limit_order,market_order
+        # Callers keep using the BUY/SELL + LIMIT/MARKET vocabulary; we translate.
+        side_map = {"BUY": "buy", "SELL": "sell"}
+        type_map = {
+            "LIMIT": "limit_order",
+            "MARKET": "market_order",
+            # tolerate callers that already pass Delta's own names
+            "LIMIT_ORDER": "limit_order",
+            "MARKET_ORDER": "market_order",
         }
-        
-        if order_type.upper() == "LIMIT":
+
+        wire_side = side_map.get(str(side).upper().strip())
+        if not wire_side:
+            logger.error(f"Invalid side {side!r} - expected BUY or SELL")
+            return None
+
+        wire_type = type_map.get(str(order_type).upper().strip())
+        if not wire_type:
+            logger.error(f"Invalid order_type {order_type!r} - expected LIMIT or MARKET")
+            return None
+
+        data = {
+            "product_id": int(product_id),
+            "side": wire_side,
+            "size": int(size),
+            "order_type": wire_type,
+        }
+
+        if wire_type == "limit_order":
             if price is None:
                 logger.error("Price is required for LIMIT orders")
                 return None
-            data["price"] = price
-        
-        logger.info(f"Placing {side} order for {size} units at {price}")
+            # Delta expects limit_price as a string, not a float named "price".
+            data["limit_price"] = str(price)
+
+        logger.info(f"Placing {wire_side} {wire_type} for {size} units at {price or 'market'}")
         return self._make_request("POST", "/v2/orders", data=data, auth=True)
     
     def place_buy_order(self, product_id, size, price=None, order_type="LIMIT"):

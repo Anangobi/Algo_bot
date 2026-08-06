@@ -1,5 +1,0 @@
-2026-05-17 22:34:41 - order_manager - WARNING - Product BTCUSD.P not found
-2026-05-17 22:34:41 - __main__ - INFO - Trading Bot initialized
-2026-05-17 22:34:41 - __main__ - INFO - Starting Trading Bot...
-2026-05-17 22:34:46 - tradingview_monitor - ERROR - Failed to start TradingView monitor: [Errno 8] Exec format error: '/home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/THIRD_PARTY_NOTICES.chromedriver'
-2026-05-17 22:34:46 - __main__ - ERROR - Failed to start TradingView monitor

@@ -75,7 +75,11 @@ class SignalDetector:
                 signal['timestamp'] = datetime.now()
                 signal['image_path'] = image_path
                 self.signal_history.append(signal)
-                self.last_detected_signal = signal
+                # NOTE: last_detected_signal is deliberately NOT set here.
+                # is_new_signal() compares against it, so setting it now would
+                # make every signal compare equal to itself and be discarded as
+                # a duplicate - the bot would never trade. is_new_signal() owns
+                # this field and updates it only when it accepts a new signal.
                 logger.info(f"Signal detected: {signal['signal_type']} at {signal['timestamp']}")
             
             return signal
@@ -182,10 +186,20 @@ class SignalDetector:
             True if signal is new
         """
         if not self.last_detected_signal:
+            self.last_detected_signal = current_signal
             return True
-        
-        return (current_signal['signal_type'] != self.last_detected_signal['signal_type'] or
-                current_signal['position'] != self.last_detected_signal['position'])
+
+        is_new = (
+            current_signal['signal_type'] != self.last_detected_signal['signal_type']
+            or current_signal.get('position') != self.last_detected_signal.get('position')
+        )
+
+        # Only advance the marker when we accept the signal, so a repeated
+        # signal keeps comparing against the last ACCEPTED one.
+        if is_new:
+            self.last_detected_signal = current_signal
+
+        return is_new
     
     def set_custom_colors(self, signal_type, lower_bgr, upper_bgr):
         """

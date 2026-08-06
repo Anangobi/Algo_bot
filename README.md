@@ -28,31 +28,47 @@ trading/
 
 ## Installation
 
-### 1. Clone/Create the Project
+> **Run each command on its own line.** Pasting the whole block as a single line
+> into PowerShell produces errors such as
+> `The term 'and' is not recognized as the name of a cmdlet`.
 
-```bash
-cd /home/gobi/Desktop/trading
+### Windows (PowerShell)
+
+```powershell
+cd C:\Users\ELCOT\Desktop\Algo_bot
+py -3 -m venv venv
+venv\Scripts\Activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-### 2. Create Virtual Environment
+Then open `.env` and set `DELTA_API_KEY`, `DELTA_API_SECRET`
+(and `WEBHOOK_SECRET` if you want webhook authentication):
+
+```powershell
+notepad .env
+```
+
+If activation is blocked with *"running scripts is disabled on this system"*, run
+this once, then re-run `venv\Scripts\Activate`:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+### Linux / macOS
 
 ```bash
+cd ~/Desktop/Algo_bot
 python3 -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
-
-### 3. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Setup Environment Variables
-
-```bash
+source venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your Delta Exchange API credentials
 ```
+
+Then edit `.env` with your Delta Exchange API credentials.
 
 Get your API credentials from Delta Exchange:
 1. Go to https://www.delta.exchange
@@ -299,3 +315,46 @@ For issues:
 ## License
 
 Use at your own risk. Test thoroughly before using with real funds.
+
+## Running Tests
+
+Unit tests are included to validate core logic (signature generation and simple signal checks). Install test dependencies and run:
+
+```bash
+pip install -r requirements.txt
+pytest -q
+```
+
+If you add or modify tests, include any test data under `tests/` and keep network calls mocked.
+
+## Webhook Receiver
+
+You can run a small webhook receiver to accept TradingView alerts and forward them to the `OrderManager`.
+
+Start the server:
+
+```bash
+uvicorn webhook_receiver:app --host 0.0.0.0 --port 8000
+```
+
+TradingView alert payload (example JSON):
+
+```json
+{
+   "signal": "BUY",
+   "symbol": "BTCUSD.P",
+   "order_type": "MARKET"
+}
+```
+
+If you set `WEBHOOK_SECRET` in `.env`, include it in the alert headers as `X-WEBHOOK-SECRET`.
+
+Automated run & test (PowerShell)
+
+You can use the helper script `run_and_test.ps1` to create a venv, start the webhook server, wait for startup, send a test webhook, and print the result.
+
+```powershell
+.\run_and_test.ps1
+```
+
+If the script fails to start the server, check `webhook_server.log` in the project root for details.

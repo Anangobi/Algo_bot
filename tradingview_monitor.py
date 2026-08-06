@@ -49,23 +49,83 @@ class TradingViewMonitor:
         if not os.path.exists(self.screenshot_dir):
             os.makedirs(self.screenshot_dir)
     
+    # The binary is "chromedriver" on POSIX and "chromedriver.exe" on Windows.
+    # Matching only the bare name meant this returned None on Windows and the
+    # bot could never start.
+    _DRIVER_NAMES = ("chromedriver", "chromedriver.exe")
+
+    # Container images (see Dockerfile) ship Chromium and a version-matched
+    # chromedriver system-wide and advertise them through these variables.
+    # When they are set we must NOT fall back to webdriver-manager: a hardened
+    # VPS may block the driver download, and ~/.wdm is not writable for the
+    # non-root container user. When they are absent everything below behaves
+    # exactly as before, so local Windows/macOS development is unaffected.
+    CHROME_BINARY_ENV_VAR = "CHROME_BIN"
+    CHROMEDRIVER_ENV_VAR = "CHROMEDRIVER_PATH"
+
+    def _resolve_env_binary(self, env_var):
+        """
+        Resolve an executable advertised by an environment variable.
+
+        Args:
+            env_var: Name of the environment variable to read
+
+        Returns:
+            Absolute path to the executable, or None when the variable is unset,
+            empty, or does not point at anything real (in which case the caller
+            falls back to its normal discovery path).
+        """
+        raw_value = os.environ.get(env_var) or ""
+        # Tolerate values quoted in a .env file or padded with whitespace.
+        value = raw_value.strip().strip('"').strip("'").strip()
+        if not value:
+            return None
+
+        if os.path.isfile(value):
+            return os.path.abspath(value)
+
+        # Also accept a bare command name such as "chromium" and look it up on PATH.
+        resolved = shutil.which(value)
+        if resolved:
+            return os.path.abspath(resolved)
+
+        logger.warning(
+            f"{env_var} is set to '{raw_value}' but no such executable was found. "
+            "Ignoring it and falling back to automatic discovery."
+        )
+        return None
+
+    def _resolve_chrome_binary(self):
+        """Return the Chrome/Chromium binary from CHROME_BIN, or None."""
+        return self._resolve_env_binary(self.CHROME_BINARY_ENV_VAR)
+
+    def _resolve_chromedriver_path(self):
+        """Return the chromedriver binary from CHROMEDRIVER_PATH, or None."""
+        return self._resolve_env_binary(self.CHROMEDRIVER_ENV_VAR)
+
+    def _is_driver_name(self, name):
+        # webdriver-manager sometimes hands back THIRD_PARTY_NOTICES.chromedriver,
+        # which must not be treated as the executable.
+        return name.lower() in self._DRIVER_NAMES
+
     def _find_chromedriver_binary(self, path):
         """Resolve the actual chromedriver binary from the webdriver-manager install path."""
         if os.path.isdir(path):
-            exact_binary = os.path.join(path, "chromedriver")
-            if os.path.isfile(exact_binary):
-                return exact_binary
+            for driver_name in self._DRIVER_NAMES:
+                exact_binary = os.path.join(path, driver_name)
+                if os.path.isfile(exact_binary):
+                    return exact_binary
 
             for root, _, files in os.walk(path):
                 for name in files:
-                    if name == "chromedriver":
+                    if self._is_driver_name(name):
                         candidate = os.path.join(root, name)
                         if os.path.isfile(candidate):
                             return candidate
             return None
 
         if os.path.isfile(path):
-            if os.path.basename(path).lower() == "chromedriver":
+            if self._is_driver_name(os.path.basename(path)):
                 return path
 
             # Search the containing directory for the binary when a non-driver file path is returned
@@ -83,8 +143,32 @@ class TradingViewMonitor:
     def _ensure_executable(self, path):
         """Ensure the chromedriver binary is executable."""
         if not os.access(path, os.X_OK):
-            os.chmod(path, 0o755)
+            try:
+                os.chmod(path, 0o755)
+            except OSError as e:
+                # A system-wide driver (e.g. /usr/bin/chromedriver in the
+                # container) is not owned by the app user. Nothing to fix here -
+                # let the launch itself report the real problem.
+                logger.warning(f"Could not mark {path} executable: {str(e)}")
         return path
+
+    def _is_user_data_dir_usable(self):
+        """
+        Check whether the configured Chrome user-data directory can actually be used.
+
+        Chrome creates the directory itself when the parent exists, so a missing
+        directory is fine - an unwritable or absent parent is not. This matters in
+        a container, where a host profile path such as /home/<user>/.config/... does
+        not exist and passing it to Chrome makes the launch fail outright.
+        """
+        if not self.user_data_dir:
+            return False
+
+        if os.path.isdir(self.user_data_dir):
+            return os.access(self.user_data_dir, os.W_OK)
+
+        parent_dir = os.path.dirname(os.path.abspath(self.user_data_dir))
+        return os.path.isdir(parent_dir) and os.access(parent_dir, os.W_OK)
 
     def _is_debugger_address_reachable(self):
         """Check if the remote debugging endpoint is reachable."""
@@ -151,11 +235,26 @@ class TradingViewMonitor:
         """
         try:
             options = webdriver.ChromeOptions()
-            
+
+            # Point Selenium at the browser the image installed (Chromium lives at
+            # /usr/bin/chromium on Debian, which Selenium would not find on its own).
+            chrome_binary = self._resolve_chrome_binary()
+            if chrome_binary:
+                options.binary_location = chrome_binary
+                logger.info(f"Using Chrome binary from {self.CHROME_BINARY_ENV_VAR}: {chrome_binary}")
+
             if self.headless:
                 options.add_argument("--headless")
-            
+                # Required for real headless operation under Docker: there is no
+                # GPU and no X server, and software rasterisation only wastes CPU.
+                options.add_argument("--disable-gpu")
+                options.add_argument("--disable-software-rasterizer")
+                options.add_argument("--disable-extensions")
+
             options.add_argument(f"--window-size={self.width},{self.height}")
+            # --no-sandbox is unavoidable in a container without extra kernel
+            # capabilities; --disable-dev-shm-usage stops Chrome from crashing on
+            # Docker's default 64 MB /dev/shm.
             options.add_argument("--no-sandbox")
             options.add_argument("--disable-dev-shm-usage")
             options.add_argument("--disable-blink-features=AutomationControlled")
@@ -179,6 +278,15 @@ class TradingViewMonitor:
 
             if should_launch:
                 temp_profile_dir = None
+
+                if self.user_data_dir and not self._is_user_data_dir_usable():
+                    logger.warning(
+                        f"Chrome user-data-dir '{self.user_data_dir}' does not exist or is not writable "
+                        "(expected inside a container, where host profile paths are absent). "
+                        "Launching Chrome with a fresh profile instead."
+                    )
+                    self.user_data_dir = ""
+
                 if self.user_data_dir and self._is_profile_in_use():
                     temp_profile_dir = self._copy_profile_to_temp()
                     if temp_profile_dir:
@@ -197,13 +305,21 @@ class TradingViewMonitor:
                 if self.profile_directory:
                     options.add_argument(f"--profile-directory={self.profile_directory}")
 
-            raw_driver_path = ChromeDriverManager().install()
-            logger.debug(f"ChromeDriverManager returned path: {raw_driver_path}")
-            driver_path = self._find_chromedriver_binary(raw_driver_path)
-            if not driver_path:
-                raise RuntimeError(f"Unable to resolve chromedriver binary from {raw_driver_path}")
+            # Prefer a chromedriver that is already installed on the system. Only
+            # fall back to webdriver-manager (which downloads one) when nothing
+            # was advertised via CHROMEDRIVER_PATH.
+            driver_path = self._resolve_chromedriver_path()
+            if driver_path:
+                logger.info(f"Using ChromeDriver from {self.CHROMEDRIVER_ENV_VAR}: {driver_path}")
+            else:
+                raw_driver_path = ChromeDriverManager().install()
+                logger.debug(f"ChromeDriverManager returned path: {raw_driver_path}")
+                driver_path = self._find_chromedriver_binary(raw_driver_path)
+                if not driver_path:
+                    raise RuntimeError(f"Unable to resolve chromedriver binary from {raw_driver_path}")
+                logger.info(f"Using ChromeDriver binary: {driver_path}")
+
             driver_path = self._ensure_executable(driver_path)
-            logger.info(f"Using ChromeDriver binary: {driver_path}")
 
             if self.use_existing_browser and not should_launch:
                 if not self._is_debugger_address_reachable():

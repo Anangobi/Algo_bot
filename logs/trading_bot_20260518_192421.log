@@ -1,5 +1,0 @@
-2026-05-18 19:24:22 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
-2026-05-18 19:24:22 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
-2026-05-18 19:24:22 - __main__ - INFO - Trading Bot initialized
-2026-05-18 19:24:22 - __main__ - INFO - Starting Trading Bot...
-2026-05-18 19:25:23 - __main__ - ERROR - Failed to start TradingView monitor

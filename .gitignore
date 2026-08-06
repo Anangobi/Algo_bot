@@ -1,0 +1,26 @@
+# Virtual environments (never commit these - they are platform-specific)
+venv/
+.venv/
+env/
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime output
+logs/
+screenshots/
+webhook_server.log*
+tunnel.log*
+
+# Local tooling binaries
+tools/
+
+# Local SaaS database
+*.db
+*.sqlite3

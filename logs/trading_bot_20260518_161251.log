@@ -1,7 +1,0 @@
-2026-05-18 16:12:51 - delta_exchange_api - WARNING - Using fallback product symbol BTCUSDT for requested BTCUSD.P
-2026-05-18 16:12:51 - order_manager - INFO - Initialized OrderManager for BTCUSD.P (ID: 139)
-2026-05-18 16:12:51 - __main__ - INFO - Trading Bot initialized
-2026-05-18 16:12:51 - __main__ - INFO - Starting Trading Bot...
-2026-05-18 16:12:55 - tradingview_monitor - INFO - Using ChromeDriver binary: /home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/THIRD_PARTY_NOTICES.chromedriver
-2026-05-18 16:12:55 - tradingview_monitor - ERROR - Failed to start TradingView monitor: [Errno 8] Exec format error: '/home/gobi/.wdm/drivers/chromedriver/linux64/148.0.7778.167/chromedriver-linux64/THIRD_PARTY_NOTICES.chromedriver'
-2026-05-18 16:12:55 - __main__ - ERROR - Failed to start TradingView monitor
