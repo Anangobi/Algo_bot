@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+{% from "_console.html" import styles, tile, copyfield, console_script, exchange_failure with context %}
+{#
+  Live read of the customer's own Delta account.
+
+  Context (from dashboard.py `positions_page`):
+    snapshot            AccountSnapshot - positions, balances, failures, fetched_at
+    configured_position dict|None       - the position in the symbol they configured
+    credential          ApiCredential|None
+    trading             TradingSettings
+    host_label          str
+    positions_path      str  - the exact endpoint that was called
+    wallet_path         str
+    egress              {ip, source} - this server's public IP, if known
+
+  Everything here is READ-ONLY: two signed GETs with the user's own key. There
+  is no control on this page that can place, modify or cancel an order.
+
+  Three states have to look different at a glance:
+    no credential  -> nothing to read, with the fix
+    failure        -> the named Delta error and what to do about it
+    success        -> the positions, or an explicit "flat"
+#}
+{% block title %}Positions{% endblock %}
+{% block head_extra %}{{ styles() }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Positions</h1>
+  <p>
+    Read live from your own Delta account with your own API key, every time you load this
+    page. This is Delta's view, not ours &mdash; it includes positions opened by hand or by
+    anything else using the same account.
+  </p>
+</div>
+
+{% if not credential %}
+{# ------------------------------------------------------------------ #}
+{# Not configured yet                                                  #}
+{# ------------------------------------------------------------------ #}
+<div class="card card-warn">
+  <div class="card-head"><h2>No API key stored</h2></div>
+  <div class="card-body">
+    <div class="empty">
+      <p>
+        There is no Delta API key on this account, so there is nothing to read. Your positions
+        and balances live at Delta &mdash; this platform only ever asks for them with a key you
+        supply.
+      </p>
+      <a class="btn" href="/credentials">Add your Delta API key</a>
+    </div>
+  </div>
+</div>
+
+{% else %}
+
+{# ------------------------------------------------------------------ #}
+{# Summary tiles                                                       #}
+{# ------------------------------------------------------------------ #}
+<div class="tiles" style="margin-bottom:16px">
+  {% if snapshot.failure %}
+    {{ tile('Account read', 'Failed', snapshot.failure.code or snapshot.failure.title, 'danger', 't-danger') }}
+  {% else %}
+    {{ tile('Account read', 'OK', 'as of ' ~ snapshot.fetched_at|hhmmss ~ ' UTC', 'ok', 't-ok') }}
+  {% endif %}
+
+  {% if snapshot.failure %}
+    {{ tile('Open positions', '—', 'Could not be read.', 'muted') }}
+  {% else %}
+    {{ tile('Open positions',
+            snapshot.positions|length,
+            'Flat - nothing open.' if not snapshot.positions else 'Non-zero size on this account.',
+            'info' if snapshot.positions else 'muted') }}
+  {% endif %}
+
+  {% if configured_position %}
+    {{ tile('Your symbol (' ~ trading.symbol ~ ')',
+            configured_position.side ~ ' ' ~ configured_position.abs_size|num,
+            'Entry ' ~ configured_position.entry_price|num,
+            'ok' if configured_position.side == 'LONG' else 'danger',
+            'side-long' if configured_position.side == 'LONG' else 'side-short') }}
+  {% elif not snapshot.failure %}
+    {{ tile('Your symbol (' ~ trading.symbol ~ ')', 'Flat',
+            'No open position in the symbol you configured.', 'muted') }}
+  {% endif %}
+
+  {{ tile('Exchange host',
+          'LIVE' if credential.is_live else 'TESTNET',
+          host_label,
+          'danger' if credential.is_live else 'muted',
+          't-danger' if credential.is_live else '') }}
+
+  {% if trading.trading_enabled %}
+    {{ tile('Trading', 'ON', 'Alerts will place orders.', 'ok', 't-ok') }}
+  {% else %}
+    {{ tile('Trading', 'OFF', 'Alerts are logged, never executed.', 'warn', 't-warn') }}
+  {% endif %}
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# Open positions                                                      #}
+{# ------------------------------------------------------------------ #}
+<div class="card" style="margin-bottom:16px">
+  <div class="card-head">
+    <h2>Open positions</h2>
+    <span class="spacer"></span>
+    {% if snapshot.fetched_at %}
+      <span class="stamp">read {{ snapshot.fetched_at|since }}</span>
+    {% endif %}
+    <a class="btn btn-ghost btn-sm" href="/positions">Refresh</a>
+  </div>
+  <div class="card-body">
+    {% if snapshot.failure %}
+      {{ exchange_failure(snapshot.failure) }}
+    {% elif not snapshot.positions %}
+      <div class="empty">
+        <p>
+          <strong>Flat.</strong> Delta reports no open position on this account.
+        </p>
+        <p class="small">
+          {% if trading.trading_enabled %}
+            The next {{ trading.symbol }} alert to arrive will open one.
+          {% else %}
+            Trading is off, so no alert will open one until you
+            <a href="/settings">turn the kill switch on</a>.
+          {% endif %}
+        </p>
+      </div>
+    {% else %}
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Side</th>
+              <th class="num">Size</th>
+              <th class="num">Entry</th>
+              <th class="num">Mark</th>
+              <th class="num">Liquidation</th>
+              <th class="num">Margin</th>
+              <th class="num">Unrealised P&amp;L</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in snapshot.positions %}
+            <tr>
+              <td class="mono">
+                {{ row.symbol }}
+                {% if row.symbol|upper == trading.symbol|upper %}
+                  <span class="badge badge-neutral">configured</span>
+                {% endif %}
+              </td>
+              <td class="{{ 'side-long' if row.side == 'LONG' else 'side-short' }}">{{ row.side }}</td>
+              <td class="num">{{ row.abs_size|num }}</td>
+              <td class="num">{{ row.entry_price|num }}</td>
+              <td class="num">{{ row.mark_price|num }}</td>
+              <td class="num">{{ row.liquidation_price|num }}</td>
+              <td class="num">{{ row.margin|num }}</td>
+              <td class="num {{ 'pnl-pos' if (row.unrealized_pnl or 0) > 0 }}{{ 'pnl-neg' if (row.unrealized_pnl or 0) < 0 }}">
+                {{ row.unrealized_pnl|num }}
+              </td>
+              <td>
+                <details class="disclose">
+                  <summary>Raw</summary>
+                  <pre class="codeblock codeblock-sm payload">{{ row.raw }}</pre>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">
+        Values are Delta's own, as returned by <code>GET {{ positions_path }}</code>. Rows with
+        a size of zero are closed positions and are not shown.
+      </p>
+    {% endif %}
+  </div>
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# Wallet balances                                                     #}
+{# ------------------------------------------------------------------ #}
+<div class="card">
+  <div class="card-head">
+    <h2>Wallet balances</h2>
+    <span class="spacer"></span>
+    <span class="stamp mono">{{ wallet_path }}</span>
+  </div>
+  <div class="card-body">
+    {% if snapshot.failure %}
+      <div class="empty">
+        <p>Balances were not requested because the account read failed above.</p>
+      </div>
+    {% elif snapshot.balance_failure %}
+      <div class="notice notice-warn">
+        <p class="notice-title">{{ snapshot.balance_failure.title }}</p>
+        <p>{{ snapshot.balance_failure.detail }}</p>
+        {% if snapshot.balance_failure.code %}
+        <p class="small faint mb-0">
+          Delta error code: <code>{{ snapshot.balance_failure.code }}</code>{% if snapshot.balance_failure.http_status %}
+          &middot; HTTP {{ snapshot.balance_failure.http_status }}{% endif %}
+        </p>
+        {% endif %}
+        <p class="small mb-0" style="margin-top:8px">
+          Positions above were read successfully, so this is specific to the wallet endpoint.
+        </p>
+      </div>
+    {% elif not snapshot.balances %}
+      <div class="empty">
+        <p>Delta returned no wallet rows for this account.</p>
+        <p class="small">
+          On testnet a new account starts empty &mdash; use Delta's own interface to add paper
+          funds before expecting an order to fill.
+        </p>
+      </div>
+    {% else %}
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr><th>Asset</th><th class="num">Balance</th><th class="num">Available</th></tr>
+          </thead>
+          <tbody>
+            {% for row in snapshot.balances %}
+            <tr>
+              <td class="mono">{{ row.asset }}</td>
+              <td class="num">{{ row.balance|num }}</td>
+              <td class="num">{{ row.available|num }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if not snapshot.funded_balances %}
+      <p class="hint">
+        Every balance is zero. An order will be rejected for insufficient margin until this
+        account is funded.
+      </p>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# What was actually called                                            #}
+{# ------------------------------------------------------------------ #}
+<details class="disclose" style="margin-top:16px">
+  <summary>What this page asked Delta for</summary>
+  <div class="card">
+    <div class="card-body">
+      <dl class="kv">
+        <dt>Host</dt>
+        <dd class="mono">{{ credential.base_url }}</dd>
+        <dt>Requests</dt>
+        <dd>
+          <span class="mono">GET {{ positions_path }}</span><br>
+          <span class="mono">GET {{ wallet_path }}</span><br>
+          <span class="small faint">
+            Both signed with your key, both read-only. No endpoint on this page can create,
+            change or cancel an order.
+          </span>
+        </dd>
+        <dt>Key</dt>
+        <dd>
+          <span class="mono">{{ credential.api_key_masked }}</span>
+          {% if credential.is_verified %}
+            <span class="badge badge-ok">verified {{ credential.verified_at|since }}</span>
+          {% else %}
+            <span class="badge badge-warn">unverified</span>
+          {% endif %}
+          <br><span class="small faint">
+            Your API secret is encrypted at rest and is never displayed, logged or returned by
+            this page.
+          </span>
+        </dd>
+        <dt>This server's IP</dt>
+        <dd>
+          {% if egress.ip %}
+            <span class="mono">{{ egress.ip }}</span>
+            <span class="small faint">
+              ({{ 'set by the operator' if egress.source == 'env' else 'reported by Delta' }})
+            </span>
+            <div style="margin-top:8px; max-width:340px">
+              {{ copyfield('egress-ip', egress.ip, "This server's public IP address") }}
+            </div>
+            <p class="hint">
+              Delta API keys are IP-whitelisted. This address must be on your key's whitelist
+              or every request above fails with
+              <code>ip_not_whitelisted_for_api_key</code>.
+            </p>
+          {% else %}
+            <span class="faint">Not determined yet.</span>
+            <p class="hint">
+              This server has not been told its public address and Delta has not had cause to
+              echo it back. Rather than print a guess you might whitelist by mistake, it is
+              left blank &mdash; the address appears here the first time Delta rejects a
+              request for not being whitelisted.
+            </p>
+          {% endif %}
+        </dd>
+      </dl>
+    </div>
+  </div>
+</details>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}{{ console_script() }}{% endblock %}

@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{#
+  Account: identity, password change, and the two ways out (deactivate and
+  delete). Both destructive paths require the current password; delete also
+  requires typing the word DELETE, because it cascades and cannot be undone.
+#}
+{% block title %}Account{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Account</h1>
+  <p>Your sign-in details and the controls for switching this account off or removing it entirely.</p>
+</div>
+
+<div class="cols">
+  <div class="stack">
+
+    {# ------------------------------ identity ------------------------- #}
+    <div class="card">
+      <div class="card-head">
+        <h2>Identity</h2>
+        <span class="spacer"></span>
+        {% if user.is_active %}
+          <span class="badge badge-ok">active</span>
+        {% else %}
+          <span class="badge badge-warn">deactivated</span>
+        {% endif %}
+      </div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>Email</dt>
+          <dd class="mono">{{ user.email }}</dd>
+
+          <dt>Account created</dt>
+          <dd class="mono small">{{ user.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</dd>
+
+          <dt>Account ID</dt>
+          <dd class="mono small">{{ user.id }}</dd>
+
+          <dt>Delta API key</dt>
+          <dd>
+            {% if credential %}
+              <span class="mono">{{ credential.api_key_masked }}</span>
+              {% if credential.is_live %}
+                <span class="badge badge-danger">LIVE</span>
+              {% else %}
+                <span class="badge badge-ok">TESTNET</span>
+              {% endif %}
+              {% if not credential.is_verified %}<span class="badge badge-warn">unverified</span>{% endif %}
+              <p class="hint">Manage it on the <a href="/credentials">API Keys</a> page.</p>
+            {% else %}
+              <span class="muted">none stored</span>
+              <p class="hint">Nothing can be traded until you <a href="/credentials">add a Delta API key</a>.</p>
+            {% endif %}
+          </dd>
+        </dl>
+      </div>
+    </div>
+
+    {# --------------------------- change password ---------------------- #}
+    <div class="card">
+      <div class="card-head"><h2>Change password</h2></div>
+      <div class="card-body">
+        {% if password_error %}
+        <div class="notice notice-danger"><p class="mb-0">{{ password_error }}</p></div>
+        {% endif %}
+
+        <form method="post" action="/account/password" autocomplete="off">
+          <div class="field">
+            <label for="current_password">Current password</label>
+            <input id="current_password" name="current_password" type="password"
+                   required autocomplete="current-password">
+          </div>
+          <div class="field">
+            <label for="new_password">New password</label>
+            <input id="new_password" name="new_password" type="password" required
+                   minlength="{{ min_password_length }}" autocomplete="new-password">
+            <p class="hint">
+              At least {{ min_password_length }} characters. Length beats symbols &mdash; a long
+              passphrase you can remember is stronger than a short scrambled one.
+            </p>
+          </div>
+          <div class="field">
+            <label for="confirm_password">Confirm new password</label>
+            <input id="confirm_password" name="confirm_password" type="password" required
+                   autocomplete="new-password">
+          </div>
+          <button type="submit">Change password</button>
+          <p class="hint">
+            Changing your password signs out every other device immediately. This browser stays
+            signed in. Your stored Delta API key is unaffected.
+          </p>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  {# ------------------------------ danger zone ------------------------- #}
+  <div class="stack">
+    <div class="card card-danger">
+      <div class="card-head">
+        <h2>Deactivate or delete</h2>
+      </div>
+      <div class="card-body">
+        {% if danger_error %}
+        <div class="notice notice-danger"><p class="mb-0">{{ danger_error }}</p></div>
+        {% endif %}
+
+        <div class="notice notice-info">
+          <p class="notice-title">Neither action touches your Delta account</p>
+          <p class="mb-0 small">
+            We only ever stored a copy of your API key. Removing it here stops this platform from
+            using it; to be certain, also revoke the key inside Delta. Open positions and orders
+            already on the exchange are yours and stay exactly as they are.
+          </p>
+        </div>
+
+        <h3 style="margin-top:18px">Deactivate &mdash; reversible</h3>
+        <p class="small muted" style="margin-top:0">
+          Signs you out and blocks every session. Incoming TradingView alerts stop being executed.
+          Your data is kept, and signing in again turns the account back on.
+        </p>
+        <form method="post" action="/account/deactivate" autocomplete="off"
+              data-confirm="Deactivate this account? Alerts will stop being executed until you sign in again.">
+          <div class="field">
+            <label for="deactivate_password">Confirm with your password</label>
+            <input id="deactivate_password" name="password" type="password" required
+                   autocomplete="current-password">
+          </div>
+          <button type="submit" class="btn-danger-ghost">Deactivate account</button>
+        </form>
+
+        <hr class="sep">
+
+        <h3>Delete permanently &mdash; not reversible</h3>
+        <p class="small muted" style="margin-top:0">
+          Erases the account and everything attached to it: the encrypted API key, your trading
+          settings, your webhook token (its URL stops working at once), and the full signal and
+          order history. There is no undo and no backup we can restore from.
+        </p>
+        <form method="post" action="/account/delete" autocomplete="off"
+              data-confirm="Permanently delete this account and all of its history? This cannot be undone.">
+          <div class="field">
+            <label for="delete_password">Confirm with your password</label>
+            <input id="delete_password" name="password" type="password" required
+                   autocomplete="current-password">
+          </div>
+          <div class="field field-mono">
+            <label for="delete_confirm">Type <span class="mono">DELETE</span> to confirm</label>
+            <input id="delete_confirm" name="confirm" type="text" required
+                   spellcheck="false" autocapitalize="characters" autocomplete="off"
+                   placeholder="DELETE">
+          </div>
+          <button type="submit" class="btn-danger">Delete account permanently</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* Confirmation prompts for the destructive forms. Both are also protected
+   server-side (password, and the typed word DELETE), so a browser with
+   JavaScript disabled loses a dialog, not a safeguard. */
+(function () {
+  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      if (!window.confirm(form.getAttribute("data-confirm"))) {
+        event.preventDefault();
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

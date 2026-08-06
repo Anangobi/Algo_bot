@@ -1,0 +1,51 @@
+# Dependencies for the multi-tenant SaaS web app (webapp/).
+#
+# This file is ADDITIVE to the root requirements.txt - the root file still owns
+# the single-user bot's deps (requests, fastapi, uvicorn, pytest, requests-mock,
+# python-dotenv, ...). Install both:
+#   & venv\Scripts\python.exe -m pip install -r requirements.txt
+#   & venv\Scripts\python.exe -m pip install -r webapp\requirements-webapp.txt
+#
+# Minimum versions, not exact pins: the interpreter here is Python 3.14 and
+# exact pins from the 3.11 era have no wheels.
+
+# ORM. 2.x style only (DeclarativeBase, Mapped/mapped_column, Session).
+SQLAlchemy>=2.0.30,<3
+
+# Password hashing. passlib drives the policy; argon2 is the actual KDF backend.
+#
+# WHY ARGON2 AND NOT BCRYPT: passlib 1.7.4 (the last release) probes its bcrypt
+# backend at import time by hashing a >72-byte test password. bcrypt 5.0 turned
+# that case from "silently truncate" into ValueError, so passlib + bcrypt 5.x
+# dies with:
+#   ValueError: password cannot be longer than 72 bytes
+# on the very first hash() call. argon2 has no such probe, no 72-byte ceiling,
+# and is the stronger KDF anyway. security.py will still *verify* legacy bcrypt
+# hashes if a working bcrypt backend happens to be installed.
+passlib>=1.7.4
+argon2-cffi>=23.1.0
+
+# Signed session cookies (itsdangerous.URLSafeTimedSerializer).
+itsdangerous>=2.2.0
+
+# Fernet symmetric encryption for API secrets at rest.
+cryptography>=42.0.0
+
+# Server-rendered UI. No build step, no CDN.
+Jinja2>=3.1.4
+
+# HTML <form> POST parsing for FastAPI/Starlette.
+python-multipart>=0.0.9
+
+# Email syntax validation at registration time.
+# Deliverability/DNS checks are disabled in code - this app must install on an
+# offline VPS - so no network is needed at registration.
+email-validator>=2.1.0
+
+# Required by starlette.testclient.TestClient, which webapp/tests uses to drive
+# the app in-process. Not imported by the running server.
+httpx>=0.27.0
+
+# OPTIONAL, deployment only. SQLite is the default and needs no driver; install
+# this alongside a postgresql+psycopg:// DATABASE_URL:
+#   psycopg[binary]>=3.1

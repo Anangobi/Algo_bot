@@ -1,0 +1,406 @@
+{#
+  Shared macros and page-scoped CSS for the four trading-console screens
+  (dashboard / settings / positions / orders).
+
+  This partial belongs to the trading-ui agent. It exists so those screens can
+  share a visual language without editing static/style.css, which several other
+  screens already depend on. Everything here is additive: it only defines new
+  class names, all prefixed so they cannot collide with the base stylesheet.
+
+  Usage:
+      {% from "_console.html" import styles, tile, signal_badge with context %}
+      {% block head_extra %}{{ styles() }}{% endblock %}
+#}
+
+{% macro styles() %}
+<style>
+/* --- stat tiles --------------------------------------------------------- */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 12px;
+}
+.tile {
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  min-width: 0;
+}
+.tile-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  font-weight: 620;
+  margin: 0 0 6px;
+}
+.tile-value {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.tile-sub { margin: 5px 0 0; font-size: 12px; color: var(--text-dim); }
+.tile-ok     { border-left-color: var(--ok); }
+.tile-warn   { border-left-color: var(--warn); }
+.tile-danger { border-left-color: var(--danger); }
+.tile-info   { border-left-color: var(--accent); }
+.tile-muted  { border-left-color: var(--line); }
+.t-ok     { color: var(--ok); }
+.t-warn   { color: var(--warn); }
+.t-danger { color: var(--danger); }
+
+/* --- kill switch -------------------------------------------------------- */
+.ks {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 2px solid var(--line);
+}
+.ks-on  { border-color: var(--ok);     background: var(--ok-soft); }
+.ks-off { border-color: var(--warn);   background: var(--warn-soft); }
+.ks-state { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.ks-lamp {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--warn);
+  box-shadow: 0 0 0 4px var(--warn-soft);
+}
+.ks-on .ks-lamp { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+.ks-word {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+.ks-on  .ks-word { color: var(--ok); }
+.ks-off .ks-word { color: var(--warn); }
+.ks-note { margin: 3px 0 0; font-size: 12.5px; color: var(--text-dim); }
+.ks form { margin-left: auto; }
+.ks .btn-big { padding: 11px 20px; font-size: 14px; font-weight: 640; }
+
+/* --- setup checklist ---------------------------------------------------- */
+.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.checklist li:last-child { border-bottom: none; }
+.step-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.step-done .step-mark {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.step-next .step-mark { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.step-body { flex: 1 1 auto; min-width: 0; }
+.step-title { font-weight: 600; }
+.step-done .step-title { color: var(--text-dim); }
+.step-detail { margin: 2px 0 0; font-size: 12.5px; color: var(--text-dim); }
+.step-action { flex: none; align-self: center; }
+
+/* --- tabs --------------------------------------------------------------- */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+  overflow-x: auto;
+}
+.tabs a {
+  padding: 8px 14px;
+  color: var(--text-dim);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.tabs a:hover { color: var(--text); text-decoration: none; }
+.tabs a.is-active { color: var(--text); border-bottom-color: var(--accent); }
+
+/* --- pager -------------------------------------------------------------- */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.pager .spacer { flex: 1 1 auto; }
+
+/* --- code / payload blocks ---------------------------------------------- */
+.codeblock {
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 11px 13px;
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre;
+  color: var(--text);
+}
+.codeblock-sm { font-size: 11.5px; padding: 8px 10px; }
+.payload {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- audit trail -------------------------------------------------------- */
+.err-text {
+  color: var(--danger);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+tr.row-bad td { background: var(--danger-soft); }
+tr.row-bad td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.side-long  { color: var(--ok);     font-weight: 640; }
+.side-short { color: var(--danger); font-weight: 640; }
+.pnl-pos { color: var(--ok); }
+.pnl-neg { color: var(--danger); }
+.empty {
+  text-align: center;
+  padding: 34px 16px;
+  color: var(--text-dim);
+}
+.empty p { margin: 0 auto 10px; max-width: 56ch; }
+
+/* --- misc --------------------------------------------------------------- */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+.stamp { font-size: 12px; color: var(--text-faint); }
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+</style>
+{% endmacro %}
+
+
+{# ---- small pieces ------------------------------------------------------ #}
+
+{% macro tile(label, value, sub='', tone='muted', value_class='') %}
+<div class="tile tile-{{ tone }}">
+  <p class="tile-label">{{ label }}</p>
+  <div class="tile-value {{ value_class }}">{{ value }}</div>
+  {% if sub %}<p class="tile-sub">{{ sub }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+
+{% macro signal_badge(status) %}
+{%- set tones = {
+      'executed': 'ok',
+      'received': 'neutral',
+      'duplicate': 'neutral',
+      'disabled': 'warn',
+      'blocked': 'warn',
+      'rejected': 'danger',
+      'failed': 'danger'
+    } -%}
+<span class="badge badge-{{ tones.get(status|string, 'neutral') }}">{{ status }}</span>
+{%- endmacro %}
+
+
+{% macro order_badge(status) %}
+{%- set tones = {'placed': 'ok', 'failed': 'danger', 'cancelled': 'neutral'} -%}
+<span class="badge badge-{{ tones.get(status|string, 'neutral') }}">{{ status }}</span>
+{%- endmacro %}
+
+
+{% macro yes_no(value, yes='Yes', no='No') %}
+{%- if value -%}
+<span class="badge badge-ok">{{ yes }}</span>
+{%- else -%}
+<span class="badge badge-warn">{{ no }}</span>
+{%- endif -%}
+{% endmacro %}
+
+
+{#
+  A read-only value with a copy button. `id` must be unique on the page; the
+  matching "Copied" marker is `<id>-done`, which the shared script below finds.
+#}
+{% macro copyfield(id, value, label) %}
+<div class="copyfield">
+  <input id="{{ id }}" type="text" readonly value="{{ value }}"
+         aria-label="{{ label }}" data-selectall>
+  <button type="button" class="btn-ghost" data-copy="{{ id }}">Copy</button>
+  <span class="copy-done" id="{{ id }}-done" hidden>Copied</span>
+</div>
+{% endmacro %}
+
+
+{% macro codecopy(id, body, label) %}
+<div class="stack">
+  <pre class="codeblock" id="{{ id }}">{{ body }}</pre>
+  <div class="row">
+    <button type="button" class="btn-ghost btn-sm" data-copy-text="{{ id }}">Copy JSON</button>
+    <span class="copy-done" id="{{ id }}-done" hidden>Copied</span>
+    {% if label %}<span class="faint small">{{ label }}</span>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+
+{% macro pager(page, noun='rows') %}
+<div class="pager">
+  <span>
+    {% if page.total %}
+      Showing {{ page.first_index }}&ndash;{{ page.last_index }} of {{ page.total }} {{ noun }}
+    {% else %}
+      No {{ noun }} yet
+    {% endif %}
+  </span>
+  <span class="spacer"></span>
+  {% if page.pages > 1 %}
+    <span>Page {{ page.number }} of {{ page.pages }}</span>
+    {% if page.has_prev %}
+      <a class="btn btn-ghost btn-sm" href="{{ page.url(1) }}">&laquo; First</a>
+      <a class="btn btn-ghost btn-sm" href="{{ page.url(page.number - 1) }}">&lsaquo; Newer</a>
+    {% endif %}
+    {% if page.has_next %}
+      <a class="btn btn-ghost btn-sm" href="{{ page.url(page.number + 1) }}">Older &rsaquo;</a>
+      <a class="btn btn-ghost btn-sm" href="{{ page.url(page.pages) }}">Last &raquo;</a>
+    {% endif %}
+  {% endif %}
+</div>
+{% endmacro %}
+
+
+{#
+  Failure explainer for a Delta read (a VerifyOutcome). Named error codes are
+  what makes an outage debuggable by the user instead of by us.
+#}
+{% macro exchange_failure(failure, egress=None) %}
+<div class="notice notice-danger">
+  <p class="notice-title">{{ failure.title }}</p>
+  <p>{{ failure.detail }}</p>
+  {% if failure.code %}
+    <p class="small faint">
+      Delta error code: <code>{{ failure.code }}</code>{% if failure.http_status %} &middot;
+      HTTP {{ failure.http_status }}{% endif %}
+    </p>
+  {% endif %}
+  {% if failure.steps %}
+    <ol class="steps">
+      {% for step in failure.steps %}<li>{{ step }}</li>{% endfor %}
+    </ol>
+  {% endif %}
+  {% if failure.client_ip %}
+    <div style="margin-top:12px">
+      {{ copyfield('failure-ip', failure.client_ip, "This server's public IP address") }}
+    </div>
+  {% endif %}
+  <p class="small" style="margin-top:12px">
+    <a href="/credentials">Open API Keys</a> to re-check the key, the host or the IP whitelist.
+  </p>
+</div>
+{% endmacro %}
+
+
+{#
+  Shared end-of-body script: copy buttons and submit confirmations.
+  Everything degrades: each copy target is also a selectable field, and every
+  confirmed form still works with JavaScript off.
+#}
+{% macro console_script() %}
+<script>
+(function () {
+  function flash(id) {
+    var done = document.getElementById(id + "-done");
+    if (!done) { return; }
+    done.hidden = false;
+    setTimeout(function () { done.hidden = true; }, 2000);
+  }
+
+  function copyText(text, id) {
+    var ok = false;
+    var helper = document.createElement("textarea");
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.top = "-1000px";
+    document.body.appendChild(helper);
+    helper.select();
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(helper);
+    if (ok) { flash(id); return; }
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(function () { flash(id); }, function () {});
+    }
+  }
+
+  document.querySelectorAll("input[data-selectall]").forEach(function (input) {
+    input.addEventListener("focus", function () { input.select(); });
+  });
+
+  /* Copy an <input> value. */
+  document.querySelectorAll("button[data-copy]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var id = button.getAttribute("data-copy");
+      var input = document.getElementById(id);
+      if (!input) { return; }
+      input.focus();
+      input.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      if (ok) { flash(id); return; }
+      copyText(input.value, id);
+    });
+  });
+
+  /* Copy the text content of a <pre>. */
+  document.querySelectorAll("button[data-copy-text]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var id = button.getAttribute("data-copy-text");
+      var node = document.getElementById(id);
+      if (node) { copyText(node.textContent, id); }
+    });
+  });
+
+  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      if (!window.confirm(form.getAttribute("data-confirm"))) {
+        event.preventDefault();
+      }
+    });
+  });
+})();
+</script>
+{% endmacro %}

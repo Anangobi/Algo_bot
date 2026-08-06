@@ -1,0 +1,105 @@
+{#
+  Top navigation. Included by base.html - do not render this on its own.
+
+  It is deliberately more than a link list. In a trading console the two facts
+  a user must never have to hunt for are:
+
+    1. IS EXECUTION ARMED?  The kill switch (TradingSettings.trading_enabled)
+       decides whether an inbound TradingView alert becomes a real order. It is
+       shown on EVERY authenticated page, not just /settings, so nobody ever
+       assumes they are protected when they are armed - or wonders why their
+       alerts are silently doing nothing when they are halted.
+
+    2. WHICH HOST IS THE KEY ON?  Delta keys are host-specific and a live key
+       moves real money. Testnet and live must never look the same.
+
+  Both indicators state their meaning in WORDS as well as colour, and the kill
+  switch also carries a filled/hollow lamp, so neither depends on hue alone.
+
+  Context (all optional):
+    user        User | None   - drives auth state; relationships are eager-loaded
+    nav_active  str           - home | credentials | settings | positions | orders | account
+#}
+{% set nav_ts        = user.trading_settings if user else None %}
+{% set nav_armed     = nav_ts.trading_enabled if nav_ts else False %}
+{% set nav_cred      = user.active_credential if user else None %}
+{% set nav_live_host = nav_cred.is_live if nav_cred else False %}
+
+<header class="topbar">
+  <div class="topbar-inner">
+
+    {# /dashboard is where auth.py lands a user after sign-in (its
+       DASHBOARD_PATH). Anonymous visitors go to the public landing route. #}
+    <a class="brand" href="{{ '/dashboard' if user else '/' }}">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-text">Algo&nbsp;Execution</span>
+    </a>
+
+    {% if user %}
+      {# `nav_active` is set by webapp/dashboard.py's base_context(). #}
+      {% set nav_items = [
+           ('/dashboard',   'home',        'Overview'),
+           ('/credentials', 'credentials', 'API Keys'),
+           ('/settings',    'settings',    'Settings'),
+           ('/positions',   'positions',   'Positions'),
+           ('/orders',      'orders',      'Orders'),
+           ('/account',     'account',     'Account'),
+         ] %}
+      <nav class="nav" aria-label="Main">
+        {%- for href, key, label in nav_items %}
+          {%- set current = (nav_active | default('', true)) == key %}
+        <a href="{{ href }}"{% if current %} class="is-active" aria-current="page"{% endif %}>{{ label | replace(' ', '&nbsp;') | safe }}</a>
+        {%- endfor %}
+      </nav>
+
+      <div class="topbar-right">
+
+        {# --- which exchange host the stored key belongs to --------------- #}
+        {% if nav_cred is none %}
+          <a class="envchip envchip-none" href="/credentials"
+             title="No Delta API key is stored yet. Alerts cannot be executed until you add one.">
+            <span class="sr-only">Exchange key status: </span>No&nbsp;key
+          </a>
+        {% elif nav_live_host %}
+          <a class="envchip envchip-live" href="/credentials"
+             title="Your key points at a LIVE Delta host. Orders placed here move real money.">
+            <span class="sr-only">Exchange host: </span>Live&nbsp;money
+          </a>
+        {% else %}
+          <a class="envchip envchip-test" href="/credentials"
+             title="Your key points at a Delta testnet host. Paper trading only - no real money at risk.">
+            <span class="sr-only">Exchange host: </span>Testnet
+          </a>
+        {% endif %}
+
+        {# --- kill switch, always visible --------------------------------- #}
+        {% if nav_armed %}
+          <a class="kswitch kswitch-live" href="/settings"
+             title="Trading is ARMED. Incoming TradingView alerts will be sent to Delta as real orders. Open Settings to halt.">
+            <span class="kswitch-dot" aria-hidden="true"></span>
+            <span><span class="sr-only">Kill switch: </span>Trading&nbsp;live</span>
+          </a>
+        {% else %}
+          <a class="kswitch kswitch-halted" href="/settings"
+             title="Trading is HALTED. Alerts are still logged but no order is placed. Open Settings to arm.">
+            <span class="kswitch-dot" aria-hidden="true"></span>
+            <span><span class="sr-only">Kill switch: </span>Trading&nbsp;halted</span>
+          </a>
+        {% endif %}
+
+        <span class="who" title="{{ user.email }}">{{ user.email }}</span>
+
+        <form method="post" action="/logout" class="inline">
+          <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
+        </form>
+      </div>
+
+    {% else %}
+      <div class="topbar-right">
+        <a class="btn btn-ghost btn-sm" href="/login">Sign in</a>
+        <a class="btn btn-sm" href="/register">Create account</a>
+      </div>
+    {% endif %}
+
+  </div>
+</header>

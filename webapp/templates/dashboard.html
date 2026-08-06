@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+{% from "_console.html" import styles, tile, copyfield, codecopy, console_script, exchange_failure, signal_badge, order_badge with context %}
+{#
+  Overview.
+
+  Two states in one template:
+    * `user` is None  -> the signed-out explainer. `/` stays reachable without a
+      session so the flash after deleting or deactivating an account lands
+      somewhere sensible.
+    * `user` is set   -> the console: setup checklist, status tiles, the
+      webhook URL panel, and the current open position.
+
+  Nothing here ever prints an API secret. The webhook token IS a secret and is
+  shown in full, because the user has to paste it into TradingView - it is
+  rotatable from this page for exactly that reason.
+#}
+{% block title %}Overview{% endblock %}
+{% block head_extra %}{{ styles() }}{% endblock %}
+
+{% block content %}
+{% if not user %}
+{# ---------------------------------------------------------------- #}
+{# Signed out                                                        #}
+{# ---------------------------------------------------------------- #}
+<div class="page-head">
+  <h1>Run your own TradingView strategy on your own Delta account</h1>
+  <p>
+    This is execution infrastructure. You write the Pine strategy, you hold the Delta
+    Exchange API key, you keep the funds. The platform does one job: when your alert
+    fires, it places the order you asked for and writes down exactly what happened.
+  </p>
+</div>
+
+<div class="cols">
+  <div class="card">
+    <div class="card-head"><h2>What it does</h2></div>
+    <div class="card-body">
+      <ul class="steps" style="padding-left:18px">
+        <li>Gives you a private webhook URL to paste into your TradingView alert.</li>
+        <li>Places that order on <em>your</em> Delta account with <em>your</em> API key.</li>
+        <li>Enforces your own limits: position size, maximum size, and a kill switch.</li>
+        <li>Logs every alert and every order &mdash; including the ones that failed.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>What it never does</h2></div>
+    <div class="card-body">
+      <ul class="steps" style="padding-left:18px">
+        <li>Never holds or moves your funds. Your money stays in your Delta account.</li>
+        <li>Never suggests a trade, generates a signal, or edits your strategy.</li>
+        <li>Never shows your API secret again once you have saved it.</li>
+      </ul>
+      <div class="row" style="margin-top:16px">
+        <a class="btn" href="/register">Create an account</a>
+        <a class="btn btn-ghost" href="/login">Sign in</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% else %}
+{# ---------------------------------------------------------------- #}
+{# Signed in                                                         #}
+{# ---------------------------------------------------------------- #}
+<div class="page-head">
+  <h1>Overview</h1>
+  <p>
+    {% if ready %}
+      Everything is configured. Alerts arriving at your webhook URL will be executed on
+      {{ host_label }}.
+    {% else %}
+      Your account is not ready to trade yet. Work down the list below &mdash; nothing is
+      sent to the exchange until every step is done.
+    {% endif %}
+  </p>
+</div>
+
+{% if not ready and next_step %}
+<div class="notice notice-info">
+  <p class="notice-title">Next step &mdash; {{ next_step.title }}</p>
+  <p>{{ next_step.detail }}</p>
+  <p style="margin-top:10px">
+    <a class="btn btn-sm" href="{{ next_step.href }}">{{ next_step.cta }}</a>
+  </p>
+</div>
+{% endif %}
+
+{# --- status tiles ------------------------------------------------ #}
+<div class="tiles" style="margin-bottom:16px">
+  {% if not credential %}
+    {{ tile('API key', 'Not set', 'Add your Delta key to place orders.', 'danger', 't-danger') }}
+  {% elif credential.is_verified %}
+    {{ tile('API key', 'Verified', credential.api_key_masked ~ ' on ' ~ host_label, 'ok', 't-ok') }}
+  {% else %}
+    {{ tile('API key', 'Unverified', credential.last_error or 'Run Verify on the API Keys page.', 'warn', 't-warn') }}
+  {% endif %}
+
+  {% if trading.trading_enabled %}
+    {{ tile('Trading', 'ON', 'Alerts will place real orders.', 'ok', 't-ok') }}
+  {% else %}
+    {{ tile('Trading', 'OFF', 'Alerts are logged, never executed.', 'warn', 't-warn') }}
+  {% endif %}
+
+  {{ tile('Instrument',
+          trading.symbol,
+          trading.position_size ~ ' unit(s) per signal &middot; ' ~ trading.order_type ~ ' &middot; max ' ~ trading.max_position_size,
+          'info') }}
+
+  {% if not credential %}
+    {{ tile('Open position', '—', 'Connect a key to read your account.', 'muted') }}
+  {% elif snapshot.failure %}
+    {{ tile('Open position', 'Unavailable', snapshot.failure.title, 'danger', 't-danger') }}
+  {% elif position %}
+    {{ tile('Open position',
+            position.side ~ ' ' ~ position.abs_size|num,
+            position.symbol ~ ' @ ' ~ position.entry_price|num,
+            'ok' if position.side == 'LONG' else 'danger',
+            'side-long' if position.side == 'LONG' else 'side-short') }}
+  {% else %}
+    {{ tile('Open position', 'Flat', 'No open position on this account.', 'muted') }}
+  {% endif %}
+
+  {{ tile('Alerts today',
+          stats.today,
+          stats.today_executed ~ ' executed &middot; ' ~ stats.today_problems ~ ' not traded',
+          'danger' if stats.today_problems else ('info' if stats.today else 'muted'),
+          't-danger' if stats.today_problems else '') }}
+
+  {% if credential %}
+    {{ tile('Exchange host',
+            'LIVE' if credential.is_live else 'TESTNET',
+            credential.base_url,
+            'danger' if credential.is_live else 'muted',
+            't-danger' if credential.is_live else '') }}
+  {% else %}
+    {{ tile('Exchange host', 'Testnet', site.base_url, 'muted') }}
+  {% endif %}
+</div>
+
+<div class="split">
+  <div class="stack">
+
+    {# --- webhook panel ------------------------------------------- #}
+    <div class="card" id="webhook">
+      <div class="card-head">
+        <h2>Your webhook URL</h2>
+        <span class="spacer"></span>
+        {% if webhook_token.last_used_at %}
+          <span class="badge badge-ok">last alert {{ webhook_token.last_used_at|since }}</span>
+        {% else %}
+          <span class="badge badge-neutral">never used</span>
+        {% endif %}
+      </div>
+      <div class="card-body stack">
+        <p class="mt-0 muted">
+          Paste this into the <strong>Webhook URL</strong> box of your TradingView alert.
+          Treat it like a password: anyone who has it can send signals to your account.
+        </p>
+
+        {{ copyfield('webhook-url', webhook_url, 'Your private webhook URL') }}
+
+        {% if base_url_is_placeholder %}
+        <div class="notice notice-warn" style="margin:0">
+          <p class="notice-title">This URL points at localhost</p>
+          <p class="mb-0">
+            TradingView cannot reach <code>localhost</code>. The operator of this server has
+            not set <code>WEBAPP_BASE_URL</code> to its public address yet, so the host part
+            of the URL above is a placeholder. The token itself is correct.
+          </p>
+        </div>
+        {% endif %}
+
+        <hr class="sep">
+
+        <h3>Alert message body</h3>
+        <p class="muted small mt-0">
+          Put this in the <strong>Message</strong> box of the same alert. The
+          <code>{{ '{{strategy.order.action}}' }}</code> placeholder is TradingView's own &mdash;
+          it expands to <code>buy</code> or <code>sell</code> when your strategy fires.
+        </p>
+        {{ codecopy('alert-body', alert_body, 'Content type: application/json') }}
+
+        <details class="disclose">
+          <summary>Sending a signal by hand, or from an indicator alert</summary>
+          <p class="small muted">
+            An indicator alert has no <code>strategy.order.action</code>, so name the signal
+            yourself. These are the only values this platform accepts &mdash; it never invents
+            one, and never decides a direction for you.
+          </p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>signal</th><th>Meaning</th></tr></thead>
+              <tbody>
+                {% for name, description in signal_vocabulary %}
+                <tr><td class="mono">{{ name }}</td><td>{{ description }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% for name, body, description in alert_examples %}
+          <h3 style="margin-top:14px">{{ name }}</h3>
+          {{ codecopy('alert-' ~ name|lower|replace(' ', '-'), body, description) }}
+          {% endfor %}
+          <p class="hint">
+            <code>idempotency_key</code> is what makes a re-delivered alert safe: the same key
+            twice places one order, not two. <code>{{ '{{timenow}}' }}</code> is unique per
+            alert fire, so leave it in.
+          </p>
+        </details>
+
+        <hr class="sep">
+
+        <details class="disclose">
+          <summary>Rotate this webhook URL</summary>
+          <div class="notice notice-warn">
+            <p class="notice-title">Rotating breaks every existing alert</p>
+            <p class="mb-0">
+              The current URL stops working the instant you rotate. Any TradingView alert
+              still pointing at it will fail silently on TradingView's side until you paste
+              the new URL into each one. Rotate if the URL leaked, or if you are not sure
+              who has seen it.
+            </p>
+          </div>
+          <form method="post" action="/webhook/rotate"
+                data-confirm="Rotate the webhook URL? Every TradingView alert using the current URL will stop working until you update it.">
+            <input type="hidden" name="next" value="/">
+            <button class="btn-danger-ghost" type="submit">Rotate webhook token</button>
+          </form>
+        </details>
+      </div>
+    </div>
+
+    {# --- account read --------------------------------------------- #}
+    <div class="card">
+      <div class="card-head">
+        <h2>Position</h2>
+        <span class="spacer"></span>
+        {% if snapshot.fetched_at %}
+          <span class="stamp">read {{ snapshot.fetched_at|since }}</span>
+          <a class="btn btn-ghost btn-sm" href="/?refresh=1">Refresh</a>
+        {% endif %}
+        <a class="btn btn-ghost btn-sm" href="/positions">Full view</a>
+      </div>
+      <div class="card-body">
+        {% if not credential %}
+          <div class="empty">
+            <p>No Delta API key is stored, so this account cannot be read.</p>
+            <a class="btn btn-sm" href="/credentials">Add your API key</a>
+          </div>
+        {% elif snapshot.failure %}
+          {{ exchange_failure(snapshot.failure) }}
+        {% elif not snapshot.positions %}
+          <div class="empty">
+            <p>Flat &mdash; no open position on this Delta account.</p>
+          </div>
+        {% else %}
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Symbol</th><th>Side</th><th class="num">Size</th>
+                  <th class="num">Entry</th><th class="num">Liquidation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in snapshot.positions %}
+                <tr>
+                  <td class="mono">{{ row.symbol }}</td>
+                  <td class="{{ 'side-long' if row.side == 'LONG' else 'side-short' }}">{{ row.side }}</td>
+                  <td class="num">{{ row.abs_size|num }}</td>
+                  <td class="num">{{ row.entry_price|num }}</td>
+                  <td class="num">{{ row.liquidation_price|num }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="stack">
+    {# --- setup checklist ------------------------------------------ #}
+    <div class="card">
+      <div class="card-head">
+        <h2>Setup</h2>
+        <span class="spacer"></span>
+        {% if ready %}
+          <span class="badge badge-ok">complete</span>
+        {% else %}
+          <span class="badge badge-warn">
+            {{ steps | selectattr('done') | list | length }} of {{ steps|length }}
+          </span>
+        {% endif %}
+      </div>
+      <div class="card-body">
+        <ol class="checklist">
+          {% for step in steps %}
+          <li class="{{ 'step-done' if step.done }}{{ ' step-next' if next_step and step.title == next_step.title }}">
+            <span class="step-mark" aria-hidden="true">{{ '✓' if step.done else loop.index }}</span>
+            <div class="step-body">
+              <div class="step-title">{{ step.title }}</div>
+              <p class="step-detail">{{ step.detail }}</p>
+            </div>
+            {% if not step.done %}
+            <span class="step-action">
+              <a class="btn btn-ghost btn-sm" href="{{ step.href }}">{{ step.cta }}</a>
+            </span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+
+    {# --- kill switch --------------------------------------------- #}
+    <div class="card">
+      <div class="card-head"><h2>Kill switch</h2></div>
+      <div class="card-body">
+        <div class="ks {{ 'ks-on' if trading.trading_enabled else 'ks-off' }}">
+          <div class="ks-state">
+            <span class="ks-lamp" aria-hidden="true"></span>
+            <div>
+              <div class="ks-word">{{ 'TRADING ON' if trading.trading_enabled else 'TRADING OFF' }}</div>
+              <p class="ks-note">
+                {% if trading.trading_enabled %}
+                  Alerts are executed on {{ host_label }}.
+                {% else %}
+                  Alerts are logged and refused.
+                {% endif %}
+              </p>
+            </div>
+          </div>
+          <form method="post" action="/settings/kill-switch"
+                {% if not trading.trading_enabled and credential and credential.is_live %}
+                data-confirm="This key is on a LIVE Delta host. Turning trading on means the next alert moves real money. Continue?"
+                {% endif %}>
+            <input type="hidden" name="next" value="/">
+            <input type="hidden" name="enable" value="{{ '0' if trading.trading_enabled else '1' }}">
+            <button type="submit" class="{{ 'btn-danger' if trading.trading_enabled else '' }}">
+              {{ 'Turn trading OFF' if trading.trading_enabled else 'Turn trading ON' }}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    {# --- recent activity ------------------------------------------ #}
+    <div class="card">
+      <div class="card-head">
+        <h2>Recent activity</h2>
+        <span class="spacer"></span>
+        <a class="btn btn-ghost btn-sm" href="/orders">Full log</a>
+      </div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>Last alert</dt>
+          <dd>
+            {% if latest_signal %}
+              <span class="mono">{{ latest_signal.signal or '?' }}</span>
+              {{ signal_badge(latest_signal.status) }}<br>
+              <span class="small faint">
+                {{ latest_signal.received_at|dt }} UTC ({{ latest_signal.received_at|since }})
+              </span>
+              {% if latest_signal.error %}
+                <p class="err-text" style="margin:4px 0 0">{{ latest_signal.error }}</p>
+              {% endif %}
+            {% else %}
+              <span class="faint">Nothing received yet</span>
+            {% endif %}
+          </dd>
+
+          <dt>Last order</dt>
+          <dd>
+            {% if latest_order %}
+              <span class="mono">{{ latest_order.side }} {{ latest_order.size }}
+                {{ latest_order.order_type }}</span>
+              {{ order_badge(latest_order.status) }}<br>
+              <span class="small faint">
+                {{ latest_order.created_at|dt }} UTC ({{ latest_order.created_at|since }})
+              </span>
+            {% else %}
+              <span class="faint">No order attempted yet</span>
+            {% endif %}
+          </dd>
+
+          <dt>Alerts today</dt>
+          <dd>
+            {{ stats.today }} received &middot; {{ stats.today_executed }} executed
+            {% if stats.today_problems %}
+              &middot; <a class="t-danger" href="/orders?view=signals&amp;only=problems">{{ stats.today_problems }} not traded</a>
+            {% endif %}
+          </dd>
+
+          <dt>Alerts all time</dt>
+          <dd>{{ stats.total }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}{{ console_script() }}{% endblock %}

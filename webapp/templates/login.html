@@ -1,0 +1,244 @@
+{#
+  Sign-in page.
+
+  Deliberately standalone: no {% extends %}, no <link rel="stylesheet">. If the
+  login page cannot render, a user has no route back into the product and no way
+  to reach support, so it carries its own CSS inline and has zero dependency on
+  a static mount, a shared base template, or a network of any kind. It renders
+  identically on an air-gapped VPS.
+
+  Context: error, notice, email, next_url  (all optional; see webapp/auth.py)
+#}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in - {{ app_name }}</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0e14;
+    --panel: #111823;
+    --field: #0c121b;
+    --line: #1e2a38;
+    --line-strong: #2c3d51;
+    --text: #e7eef7;
+    --muted: #8ea0b4;
+    --accent: #3d8bfd;
+    --accent-hover: #5b9dff;
+    --accent-ink: #ffffff;
+    --danger: #ff7b72;
+    --danger-bg: #24141a;
+    --danger-line: #5c2129;
+    --info: #58c2a8;
+    --info-bg: #0f1f22;
+    --info-line: #1f4a45;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #eef1f6;
+      --panel: #ffffff;
+      --field: #f7f9fc;
+      --line: #dbe2ec;
+      --line-strong: #c2ccda;
+      --text: #121a24;
+      --muted: #5b6b7d;
+      --accent: #0b62d6;
+      --accent-hover: #0a55ba;
+      --accent-ink: #ffffff;
+      --danger: #b3261e;
+      --danger-bg: #fdeceb;
+      --danger-line: #f2c4c0;
+      --info: #0f6b57;
+      --info-bg: #e9f6f2;
+      --info-line: #bde0d6;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 28px 26px 22px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .32);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+  .brand .mark {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    border-radius: 8px;
+    background: linear-gradient(140deg, var(--accent), #7b5bff);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -.5px;
+  }
+  .brand .name { font-weight: 650; letter-spacing: -.2px; }
+
+  h1 { font-size: 20px; line-height: 1.25; margin: 0 0 4px; letter-spacing: -.3px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+
+  .alert {
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    font-size: 13.5px;
+    margin-bottom: 16px;
+    border: 1px solid transparent;
+  }
+  .alert-error { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); }
+  .alert-info  { color: var(--info);   background: var(--info-bg);   border-color: var(--info-line); }
+
+  .field { margin-bottom: 14px; }
+  label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  input[type="email"], input[type="password"] {
+    width: 100%;
+    /* 16px so iOS Safari does not zoom the viewport on focus. */
+    font: 16px/1.4 inherit;
+    font-family: inherit;
+    color: var(--text);
+    background: var(--field);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 11px 12px;
+    transition: border-color .12s ease, box-shadow .12s ease;
+  }
+  input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+  input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+
+  button {
+    width: 100%;
+    margin-top: 6px;
+    font: 600 15px/1 inherit;
+    font-family: inherit;
+    color: var(--accent-ink);
+    background: var(--accent);
+    border: 0;
+    border-radius: var(--radius);
+    padding: 13px 14px;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .alt {
+    margin: 18px 0 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-size: 13.5px;
+    color: var(--muted);
+    text-align: center;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .foot {
+    max-width: 400px;
+    margin: 14px auto 0;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--muted);
+    text-align: center;
+  }
+  .wrap { width: 100%; max-width: 400px; }
+
+  @media (max-width: 420px) {
+    .card { padding: 22px 18px 18px; border-radius: 12px; }
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="card">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">A</span>
+        <span class="name">{{ app_name }}</span>
+      </div>
+
+      <h1>Sign in</h1>
+      <p class="sub">Execution console for your own TradingView strategies.</p>
+
+      {% if error %}
+        <div class="alert alert-error" role="alert">{{ error }}</div>
+      {% endif %}
+      {% if notice and not error %}
+        <div class="alert alert-info" role="status">{{ notice }}</div>
+      {% endif %}
+
+      <form method="post" action="/login" novalidate>
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+
+        <div class="field">
+          <label for="email">Email</label>
+          <input type="email" id="email" name="email" value="{{ email }}"
+                 autocomplete="username" inputmode="email" spellcheck="false"
+                 autocapitalize="off" maxlength="320" required
+                 placeholder="you@example.com"
+                 {% if not email %}autofocus{% endif %}>
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password"
+                 autocomplete="current-password" maxlength="1024" required
+                 placeholder="Your password"
+                 {% if email %}autofocus{% endif %}>
+        </div>
+
+        <button type="submit">Sign in</button>
+      </form>
+
+      <p class="alt">
+        No account?
+        <a href="/register{% if next_url %}?next={{ next_url | urlencode }}{% endif %}">Create one</a>
+      </p>
+    </div>
+
+    <p class="foot">
+      This platform only executes the signals you send it, using API keys you supply.
+      It gives no trading advice and never holds your funds.
+    </p>
+  </main>
+</body>
+</html>

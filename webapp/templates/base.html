@@ -1,0 +1,89 @@
+{#
+  Shared page shell.
+
+  SHARED FILE - several agents render into it. The contract below is stable and
+  unchanged; do not rename a block or a context key without telling the others.
+
+    block  title          plain text for <title>
+    block  head_extra     extra <style>/<link> for one page
+    block  content        the page body
+    block  scripts        end-of-body <script> for one page
+    block  body_class     extra class(es) on <body>   (optional, additive)
+
+  Context it expects (all optional except `request`):
+    user            User | None  - drives the nav (see _nav.html)
+    site            dict         - {base_url, env_name, debug, insecure_defaults}
+    flash           {kind, text} | None      kind in ok | error | warn | info
+    nav_active      str          - one of home/credentials/settings/positions/orders/account
+
+  Never put the Settings object itself in the context: it holds secret_key and
+  credential_encryption_key. `site` is the curated, safe subset.
+
+  Offline by contract: one same-origin stylesheet, an inline data: favicon, no
+  webfonts, no CDN, no external script. This renders identically on an
+  air-gapped VPS behind a strict Content-Security-Policy.
+
+  The sign-in and registration pages deliberately do NOT extend this template -
+  if the static mount or this file were broken, a user would have no route back
+  into the product - so they carry their own inline CSS. Keep the palette in
+  static/app.css and the palette inline in login.html/register.html in step.
+#}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<meta name="color-scheme" content="dark light">
+{# This is a private trading console. It should never be indexed. #}
+<meta name="robots" content="noindex, nofollow">
+<title>{% block title %}Console{% endblock %} &middot; Algo Execution</title>
+<link rel="stylesheet" href="/static/app.css">
+{# Inline SVG favicon: no extra request, nothing to 404, works offline. #}
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%233d8bfd'/%3E%3Cpath%20d='M7%2021l5-6%204%204%206-9'%20fill='none'%20stroke='%23fff'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+{% block head_extra %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<a class="skip-link" href="#main">Skip to content</a>
+
+{% include "_nav.html" %}
+
+{% if site and site.insecure_defaults %}
+{# settings.py substitutes deterministic, path-derived keys in development.
+   They are NOT secret. Say so on every page, not once at startup. #}
+<div class="ribbon ribbon-danger" role="alert">
+  <strong>Development keys in use.</strong>
+  Sessions and stored API secrets are protected by non-secret, per-checkout fallback keys
+  ({{ site.insecure_defaults | join(', ') }}). Do not put a real Delta key in this instance.
+</div>
+{% endif %}
+
+<main id="main" class="page">
+  {% if flash %}
+  <div class="flash flash-{{ flash.kind }}"
+       role="{{ 'alert' if flash.kind in ('error', 'warn') else 'status' }}"
+       aria-live="{{ 'assertive' if flash.kind in ('error', 'warn') else 'polite' }}"
+  ><div>{{ flash.text }}</div></div>
+  {% endif %}
+
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <p>
+      Execution infrastructure only. This platform never holds your funds, never decides what to
+      trade, and never recommends a trade &mdash; it relays the alerts your own strategy sends to
+      your own Delta Exchange account using your own API keys. You are responsible for every
+      order your strategy produces.
+    </p>
+    {% if site %}
+    <span class="footer-meta" title="Environment this server is running in">
+      env: {{ site.env_name }}{% if site.debug %} &middot; debug{% endif %}
+    </span>
+    {% endif %}
+  </div>
+</footer>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,320 @@
+{% extends "base.html" %}
+{% from "_console.html" import styles, tile, pager, console_script, signal_badge, order_badge with context %}
+{#
+  The audit trail. This is the product's core value: when a strategy "does
+  nothing" at 3am, the answer is on this page.
+
+  Context (from dashboard.py `orders_page`):
+    view           'orders' | 'signals'
+    problems_only  bool          - filtered to the ones that did not trade
+    page           Page          - .items are OrderLog or SignalLog rows
+    stats          dict          - today's signal counts + all-time total
+    order_total    int           - all-time order attempts
+    trading        TradingSettings
+    signal_statuses list[str]    - the full vocabulary, for the glossary
+
+  Design rule: a failure is never quieter than a success. Failed rows are
+  tinted, carry the exact error text, and the untouched payload / exchange
+  response is one click away. Nothing is summarised into "something went wrong".
+#}
+{% block title %}{{ 'Alerts' if view == 'signals' else 'Orders' }}{% endblock %}
+{% block head_extra %}{{ styles() }}{% endblock %}
+
+{% set status_help = {
+  'received':  'Accepted and parsed. No decision recorded yet.',
+  'duplicate': 'The same idempotency key had already been handled, so this delivery was deliberately ignored. One alert, one order.',
+  'rejected':  'Refused before any decision: an unusable payload, or a signal this platform does not accept.',
+  'disabled':  'The kill switch was off. The alert was logged and nothing was sent to the exchange.',
+  'blocked':   'A limit stopped it: it would have breached your maximum position size, or no API key was stored.',
+  'executed':  'Delta accepted the order.',
+  'failed':    'The order was attempted and Delta refused it. The exchange response is on the row.'
+} %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Activity log</h1>
+  <p>
+    Every alert that arrived and every order that was attempted, newest first &mdash; including
+    the ones that failed. Nothing is deleted and nothing is hidden; this is the record of what
+    this platform did with your signals.
+  </p>
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# Today at a glance                                                   #}
+{# ------------------------------------------------------------------ #}
+<div class="tiles" style="margin-bottom:16px">
+  {{ tile('Alerts today', stats.today, 'since 00:00 UTC', 'info' if stats.today else 'muted') }}
+  {{ tile('Executed today', stats.today_executed, 'orders accepted by Delta',
+          'ok' if stats.today_executed else 'muted',
+          't-ok' if stats.today_executed else '') }}
+  {{ tile('Did not trade today', stats.today_problems,
+          'rejected, blocked, disabled or failed',
+          'danger' if stats.today_problems else 'muted',
+          't-danger' if stats.today_problems else '') }}
+  {{ tile('Alerts all time', stats.total, order_total ~ ' order attempt(s)', 'muted') }}
+  {% if trading.trading_enabled %}
+    {{ tile('Trading', 'ON', trading.position_size ~ ' unit(s) of ' ~ trading.symbol, 'ok', 't-ok') }}
+  {% else %}
+    {{ tile('Trading', 'OFF', 'Alerts are logged, never executed.', 'warn', 't-warn') }}
+  {% endif %}
+</div>
+
+{% if stats.today_problems and not problems_only %}
+<div class="notice notice-warn">
+  <p class="notice-title">
+    {{ stats.today_problems }} alert(s) today did not result in a trade
+  </p>
+  <p class="mb-0">
+    That is not always a bug &mdash; a duplicate delivery or an off kill switch look the same
+    from TradingView's side. <a href="/orders?view=signals&amp;only=problems">Show only the
+    alerts that did not trade</a> to see the reason for each one.
+  </p>
+</div>
+{% endif %}
+
+{# ------------------------------------------------------------------ #}
+{# Tabs + filter                                                       #}
+{# ------------------------------------------------------------------ #}
+{# Written unescaped: Jinja autoescaping turns the & into a correct &amp; on output. #}
+{% set problem_suffix = '&only=problems' if problems_only else '' %}
+<nav class="tabs" aria-label="Log view">
+  <a href="/orders?view=orders{{ problem_suffix }}"
+     class="{{ 'is-active' if view == 'orders' }}">Orders placed ({{ order_total }})</a>
+  <a href="/orders?view=signals{{ problem_suffix }}"
+     class="{{ 'is-active' if view == 'signals' }}">Alerts received ({{ stats.total }})</a>
+</nav>
+
+<div class="card">
+  <div class="card-head">
+    <h2>
+      {% if view == 'signals' %}
+        {{ 'Alerts that did not trade' if problems_only else 'Alerts received' }}
+      {% else %}
+        {{ 'Failed order attempts' if problems_only else 'Order attempts' }}
+      {% endif %}
+    </h2>
+    <span class="spacer"></span>
+    {% if problems_only %}
+      <a class="btn btn-ghost btn-sm" href="/orders?view={{ view }}">Show all</a>
+      <span class="badge badge-danger">problems only</span>
+    {% else %}
+      <a class="btn btn-ghost btn-sm" href="/orders?view={{ view }}&amp;only=problems">
+        Show only what did not trade
+      </a>
+    {% endif %}
+  </div>
+
+  <div class="card-body">
+    {% if not page.items %}
+      {# ---- empty states, each with the actual next step ----------- #}
+      <div class="empty">
+        {% if problems_only %}
+          <p><strong>Nothing failed.</strong> Every
+            {{ 'alert' if view == 'signals' else 'order attempt' }} in this log succeeded.</p>
+          <a class="btn btn-ghost btn-sm" href="/orders?view={{ view }}">Show all rows</a>
+        {% elif view == 'signals' %}
+          <p>
+            <strong>No alerts have arrived yet.</strong> A row appears here the moment
+            TradingView calls your webhook URL &mdash; whether or not it results in a trade.
+          </p>
+          <p class="small">
+            If your alert has already fired and nothing is here, TradingView never reached this
+            server: check the webhook URL in the alert, and TradingView's own alert log.
+          </p>
+          <a class="btn btn-sm" href="/settings#webhook">Get your webhook URL</a>
+        {% else %}
+          <p><strong>No orders have been placed yet.</strong></p>
+          <p class="small">
+            {% if stats.total %}
+              {{ stats.total }} alert(s) have arrived but none produced an order.
+              <a href="/orders?view=signals">Look at the alerts</a> to see why each one stopped.
+            {% elif not trading.trading_enabled %}
+              Trading is off, so nothing will be sent to the exchange even when an alert
+              arrives. <a href="/settings">Open settings</a>.
+            {% else %}
+              Nothing has been received yet. <a href="/settings#webhook">Get your webhook
+              URL</a> and point a TradingView alert at it.
+            {% endif %}
+          </p>
+        {% endif %}
+      </div>
+
+    {% elif view == 'signals' %}
+      {# ---- inbound alerts ----------------------------------------- #}
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Received (UTC)</th>
+              <th>Signal</th>
+              <th>Symbol</th>
+              <th>Outcome</th>
+              <th>Detail</th>
+              <th>From</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in page.items %}
+            <tr class="{{ 'row-bad' if item.status in ('rejected', 'failed', 'blocked') }}">
+              <td class="nowrap">
+                {{ item.received_at|dt }}
+                <div class="small faint">{{ item.received_at|since }}</div>
+              </td>
+              <td class="mono">{{ item.signal or '—' }}</td>
+              <td class="mono">
+                {{ item.symbol or '—' }}
+                {% if item.symbol and item.symbol|upper != trading.symbol|upper %}
+                  <div class="small faint" title="Your configured symbol is {{ trading.symbol }}">
+                    not {{ trading.symbol }}
+                  </div>
+                {% endif %}
+              </td>
+              <td>{{ signal_badge(item.status) }}</td>
+              <td style="min-width:230px">
+                {% if item.error %}
+                  <p class="err-text mt-0 mb-0">{{ item.error }}</p>
+                {% else %}
+                  <span class="small faint">{{ status_help.get(item.status|string, '') }}</span>
+                {% endif %}
+
+                {% if item.orders %}
+                <div class="small" style="margin-top:6px">
+                  {% for order in item.orders %}
+                    {{ order_badge(order.status) }}
+                    <span class="mono">{{ order.side }} {{ order.size }} {{ order.order_type }}</span>
+                    {% if order.exchange_order_id %}
+                      <span class="faint mono">#{{ order.exchange_order_id }}</span>
+                    {% endif %}
+                    {% if not loop.last %}<br>{% endif %}
+                  {% endfor %}
+                </div>
+                {% endif %}
+
+                <details class="disclose" style="margin-top:4px">
+                  <summary>Payload received</summary>
+                  <pre class="codeblock codeblock-sm payload">{{ item.raw_payload|prettyjson }}</pre>
+                  <p class="hint">
+                    Exactly what arrived at the webhook, byte for byte, before anything was
+                    done with it.
+                    {% if item.idempotency_key %}
+                      Idempotency key: <code>{{ item.idempotency_key }}</code>.
+                    {% else %}
+                      No idempotency key was sent, so a re-delivery of this alert would have
+                      been treated as a new one.
+                    {% endif %}
+                  </p>
+                </details>
+              </td>
+              <td class="mono small faint nowrap">{{ item.source_ip or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+    {% else %}
+      {# ---- order attempts ------------------------------------------ #}
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Placed (UTC)</th>
+              <th>Side</th>
+              <th class="num">Size</th>
+              <th>Type</th>
+              <th class="num">Price</th>
+              <th>Result</th>
+              <th>Exchange response</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in page.items %}
+            <tr class="{{ 'row-bad' if not item.succeeded }}">
+              <td class="nowrap">
+                {{ item.created_at|dt }}
+                <div class="small faint">{{ item.created_at|since }}</div>
+              </td>
+              <td class="{{ 'side-long' if item.side == 'BUY' else 'side-short' }}">{{ item.side }}</td>
+              <td class="num">{{ item.size }}</td>
+              <td class="mono">{{ item.order_type }}</td>
+              <td class="num">{{ item.price|num }}</td>
+              <td>
+                {{ order_badge(item.status) }}
+                {% if item.exchange_order_id %}
+                  <div class="small faint mono" style="margin-top:4px">#{{ item.exchange_order_id }}</div>
+                {% endif %}
+              </td>
+              <td style="min-width:260px">
+                {% if not item.succeeded %}
+                <p class="err-text mt-0" style="margin-bottom:6px">
+                  Delta did not accept this order. The full response is below &mdash; the
+                  <code>error</code> field names the reason.
+                </p>
+                {% endif %}
+
+                {% if item.signal_log %}
+                <div class="small" style="margin-bottom:6px">
+                  From alert
+                  <span class="mono">{{ item.signal_log.signal or '?' }}</span>
+                  {{ signal_badge(item.signal_log.status) }}
+                  <span class="faint">{{ item.signal_log.received_at|hhmmss }} UTC</span>
+                </div>
+                {% else %}
+                <div class="small faint" style="margin-bottom:6px">
+                  No linked alert &mdash; the signal record was removed or this order was not
+                  raised by a webhook.
+                </div>
+                {% endif %}
+
+                <details class="disclose" {{ 'open' if not item.succeeded and page.items|length == 1 }}>
+                  <summary>{{ 'Why it failed' if not item.succeeded else 'Raw response' }}</summary>
+                  <pre class="codeblock codeblock-sm payload">{{ item.raw_response|prettyjson }}</pre>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </div>
+
+  {% if page.items or page.pages > 1 %}
+  <div class="card-foot">
+    {{ pager(page, 'alerts' if view == 'signals' else 'orders') }}
+  </div>
+  {% endif %}
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# Glossary - a status nobody can decode is not an audit trail         #}
+{# ------------------------------------------------------------------ #}
+<details class="disclose" style="margin-top:16px">
+  <summary>What each outcome means</summary>
+  <div class="card">
+    <div class="card-body">
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>Outcome</th><th>Meaning</th></tr></thead>
+          <tbody>
+            {% for name in signal_statuses %}
+            <tr>
+              <td>{{ signal_badge(name) }}</td>
+              <td>{{ status_help.get(name, '') }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">
+        Only <strong>executed</strong> means an order reached Delta. Everything else is this
+        platform declining to trade &mdash; each for a reason recorded on the row, so a
+        strategy that appears to do nothing can always be explained.
+      </p>
+    </div>
+  </div>
+</details>
+{% endblock %}
+
+{% block scripts %}{{ console_script() }}{% endblock %}

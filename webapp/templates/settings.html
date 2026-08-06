@@ -1,0 +1,404 @@
+{% extends "base.html" %}
+{% from "_console.html" import styles, copyfield, codecopy, console_script with context %}
+{#
+  Execution parameters and the kill switch.
+
+  Context (from dashboard.py `_settings_context`):
+    trading           TradingSettings  - the saved row
+    values            dict             - what to put in the form fields. On a
+                                         validation failure this is what the
+                                         user typed, NOT the saved row, so a
+                                         rejected form never silently reverts.
+    errors            list[str]        - validation failures (page rendered 400)
+    symbol_check      SymbolCheck|None - result of resolving the symbol against
+                                         the exchange after a successful save
+    saved             bool             - True when the row was written but the
+                                         symbol lookup produced a warning
+    credential        ApiCredential|None
+    host / host_label / host_is_live
+    max_size_ceiling / default_symbol
+    webhook_token / webhook_url / alert_body / alert_examples /
+    signal_vocabulary / base_url_is_placeholder
+
+  The kill switch is a SEPARATE form posting to /settings/kill-switch. Editing
+  a parameter must never be able to arm trading as a side effect.
+#}
+{% block title %}Settings{% endblock %}
+{% block head_extra %}{{ styles() }}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Trading settings</h1>
+  <p>
+    What this platform does when one of your alerts arrives. It never chooses a symbol,
+    a direction or a size for you &mdash; these are the limits it applies to the signals
+    your own strategy sends.
+  </p>
+</div>
+
+{# ------------------------------------------------------------------ #}
+{# Kill switch - the single most consequential control in the product. #}
+{# ------------------------------------------------------------------ #}
+<div class="card {{ 'card-ok' if trading.trading_enabled else 'card-warn' }}" style="margin-bottom:16px">
+  <div class="card-head">
+    <h2>Kill switch</h2>
+    <span class="spacer"></span>
+    <span class="badge {{ 'badge-ok' if trading.trading_enabled else 'badge-warn' }}">
+      {{ 'armed' if trading.trading_enabled else 'safe' }}
+    </span>
+  </div>
+  <div class="card-body">
+    <div class="ks {{ 'ks-on' if trading.trading_enabled else 'ks-off' }}">
+      <div class="ks-state">
+        <span class="ks-lamp" aria-hidden="true"></span>
+        <div>
+          <div class="ks-word">{{ 'TRADING ON' if trading.trading_enabled else 'TRADING OFF' }}</div>
+          <p class="ks-note">
+            {% if trading.trading_enabled %}
+              An alert arriving at your webhook URL will place a
+              <strong>{{ trading.order_type }}</strong> order for
+              <strong>{{ trading.position_size }}</strong> unit(s) of
+              <strong>{{ trading.symbol }}</strong> on {{ host_label }}.
+              {% if host_is_live %}This host moves <strong>real money</strong>.{% endif %}
+            {% else %}
+              Alerts are still received and written to your log, but nothing is sent to the
+              exchange. Nothing can trade while this is off.
+            {% endif %}
+          </p>
+        </div>
+      </div>
+
+      <form method="post" action="/settings/kill-switch"
+            {% if not trading.trading_enabled and credential and credential.is_live %}
+            data-confirm="This key is on a LIVE Delta host. Turning trading on means the next alert that arrives moves real money. Continue?"
+            {% elif not trading.trading_enabled %}
+            data-confirm="Turn trading on? The next alert that reaches your webhook URL will be sent to the exchange."
+            {% endif %}>
+        <input type="hidden" name="next" value="/settings">
+        <input type="hidden" name="enable" value="{{ '0' if trading.trading_enabled else '1' }}">
+        <button type="submit" class="btn-big {{ 'btn-danger' if trading.trading_enabled else '' }}">
+          {{ 'Turn trading OFF' if trading.trading_enabled else 'Turn trading ON' }}
+        </button>
+      </form>
+    </div>
+
+    {% if not credential %}
+    <div class="notice notice-warn" style="margin:14px 0 0">
+      <p class="notice-title">No Delta API key is stored</p>
+      <p class="mb-0">
+        Trading cannot be turned on until you save a key &mdash; there would be nothing to
+        place an order with. <a href="/credentials">Add your API key</a>.
+      </p>
+    </div>
+    {% elif not credential.is_verified %}
+    <div class="notice notice-warn" style="margin:14px 0 0">
+      <p class="notice-title">This key has not been verified</p>
+      <p class="mb-0">
+        {{ credential.last_error or 'Delta has not confirmed this key yet.' }}
+        Delta keys are host-specific and IP-whitelisted, so an unverified key usually means
+        the wrong host or a missing whitelist entry.
+        <a href="/credentials">Verify it now</a> before arming the switch.
+      </p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="split">
+  <div class="stack">
+
+    {# -------------------------------------------------------------- #}
+    {# Execution parameters                                            #}
+    {# -------------------------------------------------------------- #}
+    <div class="card">
+      <div class="card-head">
+        <h2>Execution parameters</h2>
+        <span class="spacer"></span>
+        <span class="stamp">updated {{ trading.updated_at|since }}</span>
+      </div>
+      <div class="card-body">
+
+        {% if errors %}
+        <div class="notice notice-danger">
+          <p class="notice-title">
+            {{ 'This setting was not saved' if errors|length == 1 else 'These settings were not saved' }}
+          </p>
+          <ul class="steps">
+            {% for message in errors %}<li>{{ message }}</li>{% endfor %}
+          </ul>
+          <p class="small faint" style="margin-top:8px; margin-bottom:0">
+            The values below are what you typed. Your saved settings are unchanged:
+            {{ trading.position_size }} unit(s) of {{ trading.symbol }},
+            {{ trading.order_type }}, max {{ trading.max_position_size }}.
+          </p>
+        </div>
+        {% endif %}
+
+        {% if saved and symbol_check %}
+        <div class="notice notice-{{ 'danger' if symbol_check.kind == 'error' else 'warn' }}">
+          <p class="notice-title">
+            Saved &mdash;
+            {% if symbol_check.kind == 'error' %}
+              but {{ symbol_check.symbol }} does not exist on this exchange
+            {% else %}
+              the symbol could not be confirmed
+            {% endif %}
+          </p>
+          <p>{{ symbol_check.message }}</p>
+          {% if symbol_check.suggestions %}
+          <p class="small" style="margin-bottom:0">
+            Symbols this host does list that look close:
+            {% for candidate in symbol_check.suggestions %}
+              <code>{{ candidate }}</code>{% if not loop.last %} &middot; {% endif %}
+            {% endfor %}
+          </p>
+          {% endif %}
+          {% if symbol_check.kind == 'error' %}
+          <p class="small" style="margin-bottom:0">
+            The setting has been stored exactly as you typed it, so nothing has been changed
+            behind your back &mdash; but every alert naming
+            <code>{{ symbol_check.symbol }}</code> will be rejected by Delta until you correct it.
+          </p>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        <form method="post" action="/settings" class="stack">
+          <div class="field">
+            <label for="symbol">Symbol</label>
+            <div class="field-mono">
+              <input id="symbol" name="symbol" type="text" required
+                     maxlength="40" autocapitalize="characters" autocomplete="off"
+                     spellcheck="false" value="{{ values.symbol }}">
+            </div>
+            <p class="hint">
+              The Delta product your alerts trade, resolved against
+              <strong>{{ host_label }}</strong> when you save.
+              On Delta India testnet the Bitcoin perpetual is <code>{{ default_symbol }}</code>
+              &mdash; <code>BTCUSDT</code> does <em>not</em> exist there, and an alert naming it
+              fails at the moment it fires.
+            </p>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="position_size">Position size (units per signal)</label>
+              <input id="position_size" name="position_size" type="number"
+                     inputmode="numeric" min="1" step="1" required
+                     value="{{ values.position_size }}">
+              <p class="hint">
+                How many contracts to send for each alert. Must be at least 1 and no more
+                than the maximum below.
+              </p>
+            </div>
+
+            <div class="field">
+              <label for="max_position_size">Maximum position size</label>
+              <input id="max_position_size" name="max_position_size" type="number"
+                     inputmode="numeric" min="1" step="1" max="{{ max_size_ceiling }}" required
+                     value="{{ values.max_position_size }}">
+              <p class="hint">
+                A hard ceiling checked before every order. An alert that would take you past
+                this is blocked and logged, not sent. This is your protection against a
+                strategy that fires in a loop.
+              </p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="order_type">Order type</label>
+            <select id="order_type" name="order_type">
+              <option value="MARKET" {{ 'selected' if values.order_type != 'LIMIT' }}>MARKET &mdash; fill immediately at the best available price</option>
+              <option value="LIMIT" {{ 'selected' if values.order_type == 'LIMIT' }}>LIMIT &mdash; only fill at a price you specify</option>
+            </select>
+            <p class="hint">
+              MARKET is the usual choice for a TradingView alert: the alert has already
+              decided to act, so the order should fill. A LIMIT order needs a price to rest
+              at, which has to come from your alert &mdash; Delta will not accept a limit
+              order without one, and this platform will never invent a price for you.
+            </p>
+          </div>
+
+          <div class="row">
+            <button type="submit">Save settings</button>
+            <a class="btn btn-ghost" href="/settings">Discard changes</a>
+          </div>
+          <p class="hint">
+            Saving parameters never changes the kill switch. Trading stays
+            {{ 'ON' if trading.trading_enabled else 'OFF' }} until you flip it above.
+          </p>
+        </form>
+      </div>
+    </div>
+
+    {# -------------------------------------------------------------- #}
+    {# What is in force right now                                      #}
+    {# -------------------------------------------------------------- #}
+    <div class="card">
+      <div class="card-head"><h2>In force right now</h2></div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>On a BUY / SELL alert</dt>
+          <dd>
+            {% if trading.trading_enabled %}
+              Place a <span class="mono">{{ trading.order_type }}</span> order for
+              <span class="mono">{{ trading.position_size }}</span> unit(s) of
+              <span class="mono">{{ trading.symbol }}</span>.
+            {% else %}
+              <span class="badge badge-warn">refused</span>
+              Log the alert and stop. Nothing reaches the exchange.
+            {% endif %}
+          </dd>
+          <dt>Hard ceiling</dt>
+          <dd>{{ trading.max_position_size }} unit(s) &mdash; anything beyond is blocked.</dd>
+          <dt>Exchange host</dt>
+          <dd>
+            {{ host_label }}
+            {% if host_is_live %}
+              <span class="badge badge-danger">real money</span>
+            {% else %}
+              <span class="badge badge-neutral">paper</span>
+            {% endif %}
+            <br><span class="small faint mono">{{ host }}</span>
+          </dd>
+          <dt>API key</dt>
+          <dd>
+            {% if credential %}
+              <span class="mono">{{ credential.api_key_masked }}</span>
+              {% if credential.is_verified %}
+                <span class="badge badge-ok">verified</span>
+              {% else %}
+                <span class="badge badge-warn">unverified</span>
+              {% endif %}
+            {% else %}
+              <span class="faint">none stored</span> &mdash;
+              <a href="/credentials">add one</a>
+            {% endif %}
+          </dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  {# ---------------------------------------------------------------- #}
+  {# Webhook URL panel                                                 #}
+  {# ---------------------------------------------------------------- #}
+  <div class="stack">
+    <div class="card" id="webhook">
+      <div class="card-head">
+        <h2>Your webhook URL</h2>
+        <span class="spacer"></span>
+        {% if webhook_token.last_used_at %}
+          <span class="badge badge-ok">last alert {{ webhook_token.last_used_at|since }}</span>
+        {% else %}
+          <span class="badge badge-neutral">never used</span>
+        {% endif %}
+      </div>
+      <div class="card-body stack">
+        <p class="mt-0 muted">
+          Paste this into the <strong>Webhook URL</strong> box of your TradingView alert.
+          Treat it like a password: anyone holding it can send signals to your account.
+        </p>
+
+        {{ copyfield('webhook-url', webhook_url, 'Your private webhook URL') }}
+
+        {% if base_url_is_placeholder %}
+        <div class="notice notice-warn" style="margin:0">
+          <p class="notice-title">This URL points at localhost</p>
+          <p class="mb-0">
+            TradingView cannot reach <code>localhost</code>. Whoever runs this server has not
+            set <code>WEBAPP_BASE_URL</code> to its public address yet, so the host part above
+            is a placeholder. The token itself is correct.
+          </p>
+        </div>
+        {% endif %}
+
+        <hr class="sep">
+
+        <h3>Alert message body</h3>
+        <p class="muted small mt-0">
+          Put this in the <strong>Message</strong> box of the same alert.
+          <code>{{ '{{strategy.order.action}}' }}</code> is TradingView's own placeholder &mdash;
+          it expands to <code>buy</code> or <code>sell</code> when your strategy fires.
+        </p>
+        {{ codecopy('alert-body', alert_body, 'Content type: application/json') }}
+
+        <details class="disclose">
+          <summary>Signals this platform accepts</summary>
+          <p class="small muted">
+            An indicator alert has no <code>strategy.order.action</code>, so name the signal
+            yourself. These are the only values accepted. The platform never invents a signal
+            and never picks a direction for you.
+          </p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>signal</th><th>Meaning</th></tr></thead>
+              <tbody>
+                {% for name, description in signal_vocabulary %}
+                <tr><td class="mono">{{ name }}</td><td>{{ description }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% for name, body, description in alert_examples %}
+          <h3 style="margin-top:14px">{{ name }}</h3>
+          {{ codecopy('set-alert-' ~ name|lower|replace(' ', '-'), body, description) }}
+          {% endfor %}
+          <p class="hint">
+            <code>idempotency_key</code> is what makes a re-delivered alert safe: the same key
+            twice places one order, not two. <code>{{ '{{timenow}}' }}</code> is unique per
+            alert fire, so leave it in.
+          </p>
+        </details>
+
+        <hr class="sep">
+
+        <details class="disclose">
+          <summary>Rotate this webhook URL</summary>
+          <div class="notice notice-warn">
+            <p class="notice-title">Rotating breaks every existing alert</p>
+            <p class="mb-0">
+              The current URL stops working the instant you rotate. Any TradingView alert still
+              pointing at it will keep firing into a dead address until you paste the new URL
+              into each one. Rotate if the URL leaked, or if you are not sure who has seen it.
+            </p>
+          </div>
+          <form method="post" action="/webhook/rotate"
+                data-confirm="Rotate the webhook URL? Every TradingView alert using the current URL will stop working until you update it.">
+            <input type="hidden" name="next" value="/settings">
+            <button class="btn-danger-ghost" type="submit">Rotate webhook token</button>
+          </form>
+          <p class="hint">
+            Current token: <span class="mono">{{ webhook_token.token_masked }}</span>,
+            issued {{ webhook_token.created_at|dt }} UTC.
+          </p>
+        </details>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Where things go wrong</h2></div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>Alert fires, nothing happens</dt>
+          <dd>
+            Trading is off, or the symbol does not exist on this host. Both are recorded &mdash;
+            check <a href="/orders?view=signals&amp;only=problems">alerts that did not trade</a>.
+          </dd>
+          <dt>Order rejected by Delta</dt>
+          <dd>
+            The exact response is kept. Open <a href="/orders">Orders</a> and expand the row.
+          </dd>
+          <dt>Everything fails at once</dt>
+          <dd>
+            Usually the key: Delta keys are host-specific and IP-whitelisted.
+            <a href="/credentials">Re-verify</a>.
+          </dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}{{ console_script() }}{% endblock %}

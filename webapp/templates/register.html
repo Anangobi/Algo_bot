@@ -1,0 +1,332 @@
+{#
+  Registration page.
+
+  Standalone by design - no {% extends %}, no external stylesheet. See the note
+  at the top of login.html: the pages an unauthenticated visitor needs must
+  render with zero dependencies (offline VPS, static mount not yet configured,
+  strict asset policy).
+
+  Context: error, notice, email, next_url, default_host  (see webapp/auth.py)
+#}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Create account - {{ app_name }}</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0e14;
+    --panel: #111823;
+    --panel-alt: #0d131c;
+    --field: #0c121b;
+    --line: #1e2a38;
+    --line-strong: #2c3d51;
+    --text: #e7eef7;
+    --muted: #8ea0b4;
+    --accent: #3d8bfd;
+    --accent-hover: #5b9dff;
+    --accent-ink: #ffffff;
+    --danger: #ff7b72;
+    --danger-bg: #24141a;
+    --danger-line: #5c2129;
+    --info: #58c2a8;
+    --info-bg: #0f1f22;
+    --info-line: #1f4a45;
+    --warn: #e3b341;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #eef1f6;
+      --panel: #ffffff;
+      --panel-alt: #f5f8fc;
+      --field: #f7f9fc;
+      --line: #dbe2ec;
+      --line-strong: #c2ccda;
+      --text: #121a24;
+      --muted: #5b6b7d;
+      --accent: #0b62d6;
+      --accent-hover: #0a55ba;
+      --accent-ink: #ffffff;
+      --danger: #b3261e;
+      --danger-bg: #fdeceb;
+      --danger-line: #f2c4c0;
+      --info: #0f6b57;
+      --info-bg: #e9f6f2;
+      --info-line: #bde0d6;
+      --warn: #8a6100;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px 16px;
+  }
+
+  .layout {
+    width: 100%;
+    max-width: 860px;
+    display: grid;
+    grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 780px) {
+    .layout { grid-template-columns: minmax(0, 420px); justify-content: center; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 28px 26px 22px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .32);
+  }
+
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .brand .mark {
+    width: 30px; height: 30px; flex: 0 0 30px;
+    border-radius: 8px;
+    background: linear-gradient(140deg, var(--accent), #7b5bff);
+    display: grid; place-items: center;
+    color: #fff; font-weight: 700; font-size: 15px; letter-spacing: -.5px;
+  }
+  .brand .name { font-weight: 650; letter-spacing: -.2px; }
+
+  h1 { font-size: 20px; line-height: 1.25; margin: 0 0 4px; letter-spacing: -.3px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+
+  .alert {
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    font-size: 13.5px;
+    margin-bottom: 16px;
+    border: 1px solid transparent;
+  }
+  .alert-error { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-line); }
+  .alert-info  { color: var(--info);   background: var(--info-bg);   border-color: var(--info-line); }
+
+  .field { margin-bottom: 14px; }
+  label {
+    display: block;
+    font-size: 12px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 6px;
+  }
+  input[type="email"], input[type="password"] {
+    width: 100%;
+    /* 16px so iOS Safari does not zoom the viewport on focus. */
+    font: 16px/1.4 inherit;
+    font-family: inherit;
+    color: var(--text);
+    background: var(--field);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 11px 12px;
+    transition: border-color .12s ease, box-shadow .12s ease;
+  }
+  input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+  input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+  button {
+    width: 100%;
+    margin-top: 8px;
+    font: 600 15px/1 inherit;
+    font-family: inherit;
+    color: var(--accent-ink);
+    background: var(--accent);
+    border: 0;
+    border-radius: var(--radius);
+    padding: 13px 14px;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .disclaimer {
+    margin: 14px 0 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  .alt {
+    margin: 16px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13.5px;
+    color: var(--muted);
+    text-align: center;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .aside {
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 22px 22px 18px;
+  }
+  .aside h2 {
+    font-size: 12px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted); margin: 0 0 14px;
+  }
+  ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  ol.steps li {
+    position: relative;
+    counter-increment: step;
+    padding: 0 0 14px 32px;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  ol.steps li:last-child { padding-bottom: 0; }
+  ol.steps li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: 1px;
+    width: 21px; height: 21px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+    font-size: 11px; font-weight: 700;
+    display: grid; place-items: center;
+  }
+  ol.steps b { font-weight: 600; color: var(--text); }
+  ol.steps span { color: var(--muted); }
+  code {
+    font: 12px/1.4 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+    word-break: break-all;
+  }
+  .flag {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .flag b { color: var(--warn); font-weight: 600; }
+
+  @media (max-width: 420px) {
+    .card, .aside { padding: 22px 18px 18px; border-radius: 12px; }
+  }
+</style>
+</head>
+<body>
+  <main class="layout">
+    <div class="card">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">A</span>
+        <span class="name">{{ app_name }}</span>
+      </div>
+
+      <h1>Create your account</h1>
+      <p class="sub">Run your own TradingView strategies against your own Delta account.</p>
+
+      {% if error %}
+        <div class="alert alert-error" role="alert">{{ error }}</div>
+      {% endif %}
+      {% if notice and not error %}
+        <div class="alert alert-info" role="status">{{ notice }}</div>
+      {% endif %}
+
+      {# No `novalidate` here on purpose: the browser must enforce the required
+         confirm-password field, since the server only checks it when it is
+         actually sent (see the note in webapp/auth.py). #}
+      <form method="post" action="/register">
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+
+        <div class="field">
+          <label for="email">Email</label>
+          <input type="email" id="email" name="email" value="{{ email }}"
+                 autocomplete="username" inputmode="email" spellcheck="false"
+                 autocapitalize="off" maxlength="320" required autofocus
+                 placeholder="you@example.com">
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password"
+                 autocomplete="new-password" minlength="{{ min_password_length }}"
+                 maxlength="1024" required placeholder="At least {{ min_password_length }} characters">
+          <p class="hint">
+            Minimum {{ min_password_length }} characters. Length beats symbols - a passphrase is fine.
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="password_confirm">Confirm password</label>
+          <input type="password" id="password_confirm" name="password_confirm"
+                 autocomplete="new-password" minlength="{{ min_password_length }}"
+                 maxlength="1024" required placeholder="Type it again">
+        </div>
+
+        <button type="submit">Create account</button>
+      </form>
+
+      <p class="disclaimer">
+        This is execution infrastructure. It relays the alerts your strategy sends to your own
+        Delta Exchange account using API keys you provide. It gives no trading advice, makes no
+        trading decisions, and never holds your funds.
+      </p>
+
+      <p class="alt">
+        Already have an account?
+        <a href="/login{% if next_url %}?next={{ next_url | urlencode }}{% endif %}">Sign in</a>
+      </p>
+    </div>
+
+    <aside class="aside">
+      <h2>What happens next</h2>
+      <ol class="steps">
+        <li>
+          <b>Add your Delta API key.</b>
+          <span>Keys are host-specific. New accounts default to the testnet at
+          <code>{{ default_host }}</code>, which is paper trading only.</span>
+        </li>
+        <li>
+          <b>Whitelist this server's IP on that key.</b>
+          <span>Delta rejects every request from an address you have not whitelisted.
+          Your dashboard shows the exact IP to paste. Nothing works until this is done.</span>
+        </li>
+        <li>
+          <b>Point your TradingView alert at your private webhook URL.</b>
+          <span>You get a unique, rotatable URL. Your Pine script decides what to send;
+          this platform only forwards it.</span>
+        </li>
+        <li>
+          <b>Turn trading on.</b>
+          <span>The kill switch starts <b>off</b>. Until you enable it, signals are logged
+          and nothing is sent to the exchange.</span>
+        </li>
+      </ol>
+      <p class="flag">
+        <b>Live keys move real money.</b> Verify your setup on testnet first - the same alert,
+        the same code path, no funds at risk.
+      </p>
+    </aside>
+  </main>
+</body>
+</html>
