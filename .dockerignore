@@ -1,0 +1,98 @@
+# Build-context hygiene.
+#
+# Two jobs:
+#   1. Keep the image small - the local venv alone is several hundred MB and is
+#      Windows-specific, so it must never reach a Linux image.
+#   2. Never bake secrets into a layer. .env holds real Delta API credentials;
+#      it is supplied at run time via docker compose env_file / environment.
+
+# NOTE ON PATTERN SYNTAX: a bare `foo/` or `*.pyc` matches ONLY at the root of
+# the build context - Docker does not walk subdirectories for you. Every rule
+# below is therefore written with a `**/` prefix as well, otherwise e.g.
+# `webapp/.env` or `webapp/__pycache__/` would be copied straight into the image
+# (verified: before this change /app/webapp/__pycache__ shipped in the image).
+
+# ---- Secrets (never copy these into an image layer) ----
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+**/*.pem
+**/*.key
+# SQLite databases. webapp/ stores per-user Delta API credentials in one of
+# these (Fernet-encrypted with CREDENTIAL_ENCRYPTION_KEY), so a stray dev
+# database must never end up in a layer that gets pushed to a registry.
+*.db
+*.sqlite3
+**/*.db
+**/*.sqlite3
+
+# ---- Local virtual environments (platform-specific and huge) ----
+venv/
+.venv/
+env/
+ENV/
+**/venv/
+**/.venv/
+
+# ---- Version control ----
+.git/
+.github/
+.gitignore
+.gitattributes
+
+# ---- Python caches / build artefacts ----
+__pycache__/
+**/__pycache__/
+*.py[cod]
+**/*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Runtime output (recreated inside the container) ----
+logs/
+screenshots/
+**/logs/
+**/screenshots/
+*.log
+*.log.*
+**/*.log
+**/*.log.*
+
+# ---- Deployment / tooling files not needed at run time ----
+Dockerfile
+.dockerignore
+docker-compose*.yml
+docker-compose*.yaml
+compose*.yml
+compose*.yaml
+Caddyfile
+caddy_data/
+caddy_config/
+run_and_test.ps1
+*.ps1
+
+# Local Windows dev tooling. run_tunnel.ps1 downloads a ~52MB
+# cloudflared-windows-amd64.exe into tools/ for local TradingView testing. It is
+# a Windows binary, so it is dead weight in a Linux image - and it was inflating
+# both the build context and the final image by 52MB. Already in .gitignore.
+tools/
+
+# ---- Documentation ----
+*.md
+
+# ---- Editor / OS noise ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

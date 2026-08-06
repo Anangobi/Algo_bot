@@ -1,0 +1,229 @@
+# ============================================================================
+#  Algo_bot - TradingView -> Delta Exchange
+#  Docker Compose deployment for a Linux VPS, fronted by Caddy (auto HTTPS).
+# ----------------------------------------------------------------------------
+#  QUICK START (on the VPS)
+#    1. Point DNS first:  create an A record for ${DOMAIN} -> this VPS's public
+#       IPv4 address and WAIT for it to resolve.  Caddy cannot obtain a
+#       Let's Encrypt certificate until the domain resolves here and TCP 80/443
+#       are reachable from the internet.  See the DNS notes in ./Caddyfile.
+#    2. cp .env.example .env  &&  edit .env  (DOMAIN, ACME_EMAIL, DELTA_*,
+#       WEBHOOK_SECRET are the important ones).
+#    3. docker compose up -d --build          # webhook + caddy only
+#    4. docker compose --profile chartbot up -d --build    # adds the chart bot
+#
+#  The chart bot is OPT-IN: a plain `docker compose up -d` never starts it.
+#
+#  TESTNET vs LIVE is a single line in .env:
+#    DELTA_API_BASE_URL=https://cdn-ind.testnet.deltaex.org   (testnet, default)
+#    DELTA_API_BASE_URL=https://api.india.delta.exchange      (LIVE - real money)
+#  Changing it requires `docker compose up -d` to recreate the containers.
+# ============================================================================
+
+name: algobot
+
+# ---------------------------------------------------------------------------
+# Log rotation: applied to EVERY service.  This box runs unattended - without
+# rotation, Docker's json-file logs grow until the disk is full and the bot
+# silently stops trading.  10MB x 5 files = 50MB hard ceiling per container.
+# ---------------------------------------------------------------------------
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# ---------------------------------------------------------------------------
+# webhook and chartbot are the SAME image with different commands.  Sharing one
+# `image:` tag means the build is done once and reused by both services.
+# ---------------------------------------------------------------------------
+x-app-image: &app-image
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: algobot-app:latest
+
+services:
+  # =========================================================================
+  # webhook - FastAPI receiver for TradingView alerts.
+  # Deliberately publishes NO host port: it is only reachable from inside the
+  # `edge` network, i.e. through Caddy.  Exposing 8000 on the host would let
+  # anyone on the internet POST orders straight past TLS and the reverse proxy.
+  # =========================================================================
+  webhook:
+    <<: *app-image
+    container_name: algobot-webhook
+    restart: unless-stopped
+    command: ["uvicorn", "webhook_receiver:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    expose:
+      - "8000"          # documentation only - container-to-container, not host
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    # The image already runs as uid 1000 and binds an unprivileged port, so it
+    # needs no Linux capabilities at all. Dropping them removes CAP_CHOWN,
+    # CAP_SETUID, CAP_NET_RAW and friends from the process that parses
+    # internet-facing JSON.
+    cap_drop:
+      - ALL
+    # Resource ceilings. Measured idle footprint is ~45MB RSS and ~7 tasks, so
+    # these are ~10x and ~30x headroom - high enough that normal trading can
+    # never trip them, low enough that a leak or a fork bomb kills only this
+    # container instead of the whole VPS. If you ever see OOMKilled=true in
+    # `docker inspect algobot-webhook`, raise mem_limit rather than removing it.
+    mem_limit: "512m"
+    pids_limit: 256
+    # Health probe uses only the Python stdlib, so it works no matter which
+    # base image the Dockerfile uses (no curl/wget dependency).
+    # GET /health must return 200 and must NOT require auth.
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+
+  # =========================================================================
+  # chartbot - headless Chrome + Selenium chart watcher (python trading_bot.py)
+  # OPT-IN ONLY.  `docker compose up -d` ignores it; you must ask for it:
+  #     docker compose --profile chartbot up -d
+  #     docker compose --profile chartbot logs -f chartbot
+  #     docker compose --profile chartbot down
+  # =========================================================================
+  chartbot:
+    <<: *app-image
+    container_name: algobot-chartbot
+    profiles: ["chartbot"]
+    restart: unless-stopped
+    command: ["python", "trading_bot.py"]
+    env_file: .env
+    # Force headless inside a container - there is no X display on a VPS.
+    # This overrides HEADLESS from .env on purpose.
+    environment:
+      HEADLESS: "true"
+    # Chrome writes shared-memory segments to /dev/shm.  Docker's default is
+    # 64MB, which makes Chrome tabs crash with "session deleted because of page
+    # crash" / DevToolsActivePort errors.  1GB is comfortable for one tab.
+    shm_size: "1gb"
+    # Memory ceiling so a leaking Chrome cannot OOM the whole VPS and take the
+    # webhook receiver down with it.  Raise to 2g if you see the container being
+    # OOM-killed (`docker inspect algobot-chartbot | grep OOMKilled`); lower to
+    # 1g on a 2GB VPS.
+    mem_limit: "1500m"
+    # chromedriver/Chrome fork many child processes; PID 1 in this container is
+    # Python and will not reap them.  `init: true` installs a real init process
+    # so dead Chrome processes do not pile up as zombies over days of uptime.
+    init: true
+    # Give the bot time to cancel pending orders and close the browser on stop.
+    stop_grace_period: 30s
+    # The image defines a HEALTHCHECK that GETs http://127.0.0.1:8000/health,
+    # which only makes sense for the webhook role.  The chart bot has no HTTP
+    # listener, so without this it inherits that probe and sits permanently
+    # "(unhealthy)" in `docker compose ps` - hiding a genuinely broken chart bot
+    # in the noise.  Verified: a non-listening container using the image's own
+    # HEALTHCHECK reaches status=unhealthy; with this disable it reports no
+    # health status at all.
+    healthcheck:
+      disable: true
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # trading_bot.py saves one PNG per check interval (default every 5s) into
+      # ./screenshots and NEVER deletes them.  Keeping them in a named volume
+      # stops the container's writable layer from ballooning and makes cleanup
+      # possible without rebuilding:
+      #     docker run --rm -v algobot_chartbot_screenshots:/s alpine \
+      #       sh -c 'find /s -type f -mmin +120 -delete'
+      # WARNING: this volume grows without bound. Prune it on a cron, or set
+      # SIGNAL_CHECK_INTERVAL higher, until screenshot pruning exists in-app.
+      # Paths assume the image's WORKDIR is /app (the Dockerfile's convention).
+      - chartbot_screenshots:/app/screenshots
+      - chartbot_logs:/app/logs
+    logging: *default-logging
+
+  # =========================================================================
+  # caddy - the ONLY service that touches the host network.  Terminates TLS,
+  # obtains and renews Let's Encrypt certificates automatically, and proxies to
+  # webhook:8000.
+  #
+  # NOTE: caddy intentionally does NOT use `env_file: .env`.  It has no business
+  # holding DELTA_API_SECRET or WEBHOOK_SECRET, so only the two variables it
+  # actually needs are passed in.
+  # =========================================================================
+  caddy:
+    # Major-version pin. To pin harder for reproducible deploys, replace with a
+    # specific tag, e.g. caddy:2.8.4-alpine.
+    image: caddy:2-alpine
+    container_name: algobot-caddy
+    restart: unless-stopped
+    depends_on:
+      webhook:
+        # service_started, not service_healthy: if the app were unhealthy we
+        # still want Caddy up, holding valid certs and returning a clean 502,
+        # rather than the whole site being unreachable.
+        condition: service_started
+    ports:
+      - "80:80"        # required for the ACME HTTP-01 challenge + HTTP->HTTPS redirect
+      - "443:443"      # HTTPS
+      - "443:443/udp"  # HTTP/3 (QUIC); harmless if your firewall drops UDP
+    environment:
+      # `:?` makes compose refuse to start with a readable error instead of
+      # issuing a certificate for an empty hostname.
+      DOMAIN: ${DOMAIN:?DOMAIN must be set in .env, e.g. DOMAIN=bot.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL must be set in .env, e.g. ACME_EMAIL=you@example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # caddy_data holds the issued certificates and the ACME account key.
+      # LOSING THIS VOLUME MEANS RE-ISSUING EVERY CERTIFICATE, and Let's Encrypt
+      # rate-limits to 5 duplicate certificates per domain per week - lose it a
+      # few times and the site is stuck on HTTP for days.  Never use
+      # `docker compose down -v` on this stack unless you mean it.
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+    # Caddy is the one process on this box that terminates TLS for the whole
+    # internet, and it runs as root inside its container (it has to, to bind
+    # 80/443).  Everything below narrows what "root in that container" means.
+    #   * no-new-privileges  - a setuid binary cannot be used to regain
+    #     privileges that were dropped here.
+    #   * cap_drop: ALL + cap_add: NET_BIND_SERVICE - the ONLY capability Caddy
+    #     needs is the one that lets it bind ports below 1024.  CAP_CHOWN,
+    #     CAP_DAC_OVERRIDE, CAP_SETUID, CAP_NET_RAW etc. are all removed.
+    # Verified with this exact combination: caddy comes up, binds :80 and :443,
+    # issues a certificate and proxies normally.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    # Caddy idles around 20MB.  The cap stops a request-handling bug in the
+    # edge from being able to exhaust host memory and take the trading service
+    # down with it.
+    mem_limit: "256m"
+    pids_limit: 128
+    logging: *default-logging
+
+networks:
+  edge:
+    driver: bridge
+
+volumes:
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+  chartbot_screenshots:
+    driver: local
+  chartbot_logs:
+    driver: local

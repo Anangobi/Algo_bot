@@ -1,0 +1,218 @@
+# ============================================================================
+#  Caddyfile - TLS termination + reverse proxy for the Algo_bot webhook service
+#  Used by the `caddy` service in docker-compose.yml (mounted read-only).
+# ----------------------------------------------------------------------------
+#  {$DOMAIN} and {$ACME_EMAIL} are read from the container environment, which
+#  docker-compose.yml populates from DOMAIN / ACME_EMAIL in .env.
+#
+#  *** REQUIRES DNS TO ALREADY POINT AT THIS VPS ***
+#  Everything below that involves HTTPS depends on all three of these being
+#  true BEFORE you run `docker compose up -d`:
+#    1. An A record for ${DOMAIN} resolves to this VPS's public IPv4 address
+#       (and an AAAA record too, if the box has public IPv6 - a stale AAAA
+#       record makes Let's Encrypt fail even when the A record is correct).
+#       Check from somewhere else:  dig +short your.domain
+#    2. TCP 80 and TCP 443 are open to the whole internet, both in the cloud
+#       provider's firewall/security group and in ufw/iptables on the box.
+#       Port 80 is NOT optional: it serves the ACME HTTP-01 challenge and the
+#       HTTP -> HTTPS redirect.
+#    3. Nothing else on the host is already bound to 80/443 (nginx, apache).
+#  If DNS is not ready yet, Caddy will retry issuance in the background and
+#  serve a TLS error until it succeeds - check `docker compose logs -f caddy`.
+#
+#  Certificates and the ACME account key live in the `caddy_data` named volume.
+#  Do not delete that volume: re-issuing repeatedly hits Let's Encrypt's rate
+#  limit of 5 duplicate certificates per domain per week.
+# ============================================================================
+{
+	# Let's Encrypt contact address (expiry warnings, account recovery).
+	email {$ACME_EMAIL}
+
+	# The admin API (localhost:2019 inside the container) is not needed for a
+	# static, file-driven config. Turning it off removes an attack surface.
+	admin off
+
+	# --- Staging / rate-limit escape hatch -----------------------------------
+	# While testing DNS or firewall changes, uncomment the next line to use the
+	# Let's Encrypt STAGING CA. Staging has far looser rate limits but issues
+	# certificates your browser will not trust ("not secure" warning) - that is
+	# expected. Comment it out again and run
+	#     docker compose restart caddy
+	# to get a real certificate once everything resolves.
+	# acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+# ----------------------------------------------------------------------------
+# The public site. Caddy automatically:
+#   - obtains and renews the certificate for {$DOMAIN}
+#   - redirects http://{$DOMAIN} to https://{$DOMAIN} (301)
+#   - serves HTTP/1.1, HTTP/2 and HTTP/3
+# ----------------------------------------------------------------------------
+{$DOMAIN} {
+	# --- Access logging ------------------------------------------------------
+	# Logs go to stdout so Docker captures them and the json-file rotation
+	# configured in docker-compose.yml caps them at 50MB. Read them with:
+	#     docker compose logs -f caddy
+	#
+	# The `filter` encoder strips secrets out of the logged request headers.
+	# Without this, every TradingView POST would write your WEBHOOK_SECRET into
+	# the Docker logs in plaintext, where anyone with read access to the host
+	# could replay it and place orders.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Webhook-Secret delete
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Proxy-Authorization delete
+			}
+		}
+		level INFO
+	}
+
+	# --- Response headers ----------------------------------------------------
+	header {
+		# Do not advertise what is running here. `-Server` removes both Caddy's
+		# own Server header and uvicorn's, which would otherwise tell a scanner
+		# exactly what stack to attack. `-Via` removes the "Via: 1.1 Caddy"
+		# header the reverse proxy adds for the same reason.
+		-Server
+		-Via
+
+		# This host serves a JSON API only, so lock the browser down hard.
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+
+		# HSTS: 1 year, this host only. includeSubDomains is deliberately NOT
+		# set - if DOMAIN is an apex domain that would force HTTPS on every
+		# other subdomain you own, which can break unrelated services.
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	# --- Block FastAPI's interactive docs ------------------------------------
+	# uvicorn serves /docs, /redoc and /openapi.json by default. On a public
+	# trading endpoint that publishes your exact request schema to anyone who
+	# looks. They are handled first, so they never reach the app.
+	@fastapi_docs path /docs /docs/* /redoc /redoc/* /openapi.json
+	handle @fastapi_docs {
+		respond "Not Found" 404
+	}
+
+	# --- Health endpoint -----------------------------------------------------
+	# GET /health -> 200 {"status":"ok"}, no authentication. Used by the Docker
+	# HEALTHCHECK (container-internal) and by any external uptime monitor
+	# (https://{$DOMAIN}/health). Kept as its own handle so a request-body limit
+	# or an IP allowlist can never accidentally block monitoring.
+	#
+	# Optional, Caddy >= 2.7: add `log_skip` inside this block to keep a 30s
+	# monitor from filling the access log with /health lines.
+	handle /health {
+		reverse_proxy webhook:8000
+	}
+
+	# --- TradingView webhook -------------------------------------------------
+	handle /webhook* {
+		route {
+			# ---------------------------------------------------------------
+			# OPTIONAL SOURCE-IP ALLOWLIST - DISABLED BY DEFAULT
+			# ---------------------------------------------------------------
+			# TradingView sends webhook POSTs from a small fixed set of AWS
+			# addresses. The four below are the ones TradingView publishes in
+			# its own help centre ("About webhooks" / "How to configure webhook
+			# alerts"), verified against tradingview.com on 2026-08-05:
+			#
+			#     52.89.214.238
+			#     34.212.75.30
+			#     54.218.53.128
+			#     52.32.178.7
+			#
+			# TO ENABLE: delete the leading "# " from the two lines marked
+			# ENABLE-1 and ENABLE-2 below, then run
+			#     docker compose restart caddy
+			# Requests from any other address then get a 403 at the edge and
+			# never reach the trading logic.
+			#
+			# BEFORE YOU ENABLE, UNDERSTAND THE TRADE-OFF:
+			#  * TradingView can change this list without notice. If they add an
+			#    address, your alerts start silently 403-ing and trades are
+			#    missed - the bot looks healthy while doing nothing. Re-check
+			#    the list at
+			#    https://www.tradingview.com/support/solutions/43000529348-about-webhooks/
+			#    and grep the caddy logs for 403s if signals stop arriving.
+			#  * Your own `curl` tests from a laptop will also be rejected.
+			#  * IPv6 is not listed because TradingView states webhooks are
+			#    IPv4-only. Do not add guessed IPv6 ranges.
+			#  * This is defence in depth, NOT authentication. WEBHOOK_SECRET is
+			#    what actually authenticates the caller and must stay set. Do
+			#    not treat the allowlist as a reason to run without it.
+			#
+			# Only ever paste addresses you have confirmed on TradingView's own
+			# documentation. Never add IPs from a forum post or from memory.
+			#
+			# ENABLE-1: @not_tradingview not remote_ip 52.89.214.238 34.212.75.30 54.218.53.128 52.32.178.7
+			# ENABLE-2: respond @not_tradingview "Forbidden" 403
+
+			# A TradingView alert payload is a few hundred bytes. Capping the
+			# body stops someone from tying up the process with a huge upload.
+			request_body {
+				max_size 64KB
+			}
+
+			reverse_proxy webhook:8000 {
+				# Preserve the real client address for the app's logs. Caddy
+				# already sets X-Forwarded-For / -Proto / -Host automatically.
+				header_up X-Real-IP {remote_host}
+
+				transport http {
+					dial_timeout 5s
+					# TradingView gives a webhook only ~3s before it cancels the
+					# request, but the order can still complete server-side, so
+					# allow the upstream to finish rather than cutting it off.
+					response_header_timeout 30s
+				}
+
+				# NOTE: no retries and no load-balancer failover are configured
+				# on purpose. Retrying a POST /webhook that timed out could
+				# place the SAME ORDER TWICE on the exchange. Losing a signal is
+				# recoverable; a duplicate position is not. Do not add
+				# `lb_try_duration` here.
+				#
+				# Active health checking (`health_uri /health`) is also
+				# deliberately omitted: with a single upstream, one failed probe
+				# would take the endpoint offline entirely. Container health is
+				# already tracked by the Docker HEALTHCHECK.
+			}
+		}
+	}
+
+	# --- Everything else -----------------------------------------------------
+	# Passed through to the app so that endpoints added later keep working.
+	# To run a strict allowlist instead, replace the body of this block with:
+	#     respond "Not Found" 404
+	# and add an explicit `handle` block per route you want exposed.
+	handle {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy webhook:8000 {
+			header_up X-Real-IP {remote_host}
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 30s
+			}
+		}
+	}
+}
+
+# ----------------------------------------------------------------------------
+# There is deliberately no catch-all `:80` site block here. Requests that
+# arrive by raw IP or with an unknown Host header already get a 404 from Caddy,
+# and on 443 the TLS handshake simply fails because no certificate matches -
+# scanners learn nothing either way. Adding an explicit `:80` block would risk
+# shadowing the automatic HTTP->HTTPS redirect and the ACME HTTP-01 challenge
+# route that Caddy installs for {$DOMAIN}, and a broken challenge means no
+# certificate at all.
+# ----------------------------------------------------------------------------
